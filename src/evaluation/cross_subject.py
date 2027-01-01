@@ -1,14 +1,14 @@
 """
 Cross-Subject Evaluation Module
-跨受试者评估框架
+Cross-subject evaluation framework
 
-主要功能:
-1. LOSO (Leave-One-Subject-Out) 评估
-2. K-fold 跨受试者评估
-3. 域偏移分析
-4. 受试者相似度矩阵
-5. 自适应权重
-6. 统计检验报告
+Main features:
+1. LOSO (Leave-One-Subject-Out) evaluation
+2. K-fold cross-subject evaluation
+3. domain shift analysis
+4. subject similarity matrix
+5. adaptive weights
+6. statistical test report
 
 Author: Viandanze
 """
@@ -42,18 +42,18 @@ logger = logging.getLogger(__name__)
 @dataclass
 class SubjectResult:
     """
-    单个受试者的评估结果
+    Evaluation result of a single subject
     
     Attributes:
-        subject_id: 受试者ID
-        accuracy: 分类准确率
-        balanced_accuracy: 平衡准确率
-        predictions: 预测标签
-        labels: 真实标签
-        probabilities: 预测概率
-        training_samples: 训练样本数
-        test_samples: 测试样本数
-        domain_distances: 到其他域的距离
+        subject_id: subject id
+        accuracy: classification accuracy
+        balanced_accuracy: balanced accuracy
+        predictions: predicted labels
+        labels: ground-truth labels
+        probabilities: predicted probabilities
+        training_samples: number of training samples
+        test_samples: number of test samples
+        domain_distances: distance to the other domains
     """
     subject_id: int
     accuracy: float
@@ -66,7 +66,7 @@ class SubjectResult:
     domain_distances: Optional[Dict[int, float]] = None
     
     def to_dict(self) -> Dict[str, Any]:
-        """转换为字典"""
+        """Convert to a dict"""
         return {
             'subject_id': int(self.subject_id),
             'accuracy': float(self.accuracy),
@@ -79,16 +79,16 @@ class SubjectResult:
 @dataclass
 class CrossSubjectReport:
     """
-    跨受试者评估完整报告
+    Full cross-subject evaluation report
     
     Attributes:
-        results: 每个受试者的结果
-        mean_accuracy: 平均准确率
-        std_accuracy: 准确率标准差
-        subject_similarity_matrix: 受试者相似度矩阵
-        domain_shift_analysis: 域偏移分析结果
-        statistical_tests: 统计检验结果
-        training_config: 使用的训练配置
+        results: per-subject results
+        mean_accuracy: mean accuracy
+        std_accuracy: standard deviation of the accuracy
+        subject_similarity_matrix: subject similarity matrix
+        domain_shift_analysis: domain shift analysis
+        statistical_tests: statistical test results
+        training_config: training configuration used
     """
     results: Dict[int, SubjectResult]
     mean_accuracy: float
@@ -99,7 +99,7 @@ class CrossSubjectReport:
     training_config: Optional[Dict[str, Any]] = None
     
     def to_dict(self) -> Dict[str, Any]:
-        """转换为字典"""
+        """Convert to a dict"""
         return {
             'mean_accuracy': float(self.mean_accuracy),
             'std_accuracy': float(self.std_accuracy),
@@ -115,7 +115,7 @@ class CrossSubjectReport:
         }
     
     def summary(self) -> str:
-        """生成摘要字符串"""
+        """Build the summary string"""
         lines = [
             "=" * 60,
             "Cross-Subject Evaluation Report",
@@ -143,17 +143,17 @@ class CrossSubjectReport:
 
 class CrossSubjectEvaluator:
     """
-    跨受试者评估器
+    Cross-subject evaluator
     
-    支持多种评估策略:
+    Supported evaluation strategies:
     1. Leave-One-Subject-Out (LOSO)
-    2. K-fold 按受试者分组
-    3. 源域选择
+    2. K-fold grouped by subject
+    3. source domain selection
     
     Args:
-        model_fn: 模型创建函数
-        config: 训练配置
-        device: 设备
+        model_fn: model factory
+        config: training configuration
+        device: device
     """
     
     def __init__(
@@ -165,16 +165,16 @@ class CrossSubjectEvaluator:
         self.config = config or TransferConfig()
         self.device = device
         
-        # 模型创建函数
+        # model factory
         if model_fn is None:
             self.model_fn = self._default_model_fn
         else:
             self.model_fn = model_fn
         
-        # 存储特征提取器（用于域分析）
+        # keep a feature extractor for the domain analysis
         self.feature_extractor = None
         
-        # 评估结果
+        # evaluation results
         self.results: Dict[int, SubjectResult] = {}
     
     def _default_model_fn(
@@ -183,7 +183,7 @@ class CrossSubjectEvaluator:
         n_times: int,
         n_classes: int,
     ) -> TransferModel:
-        """默认模型创建函数"""
+        """Default model factory"""
         return create_transfer_model(
             n_channels=n_channels,
             n_times=n_times,
@@ -197,17 +197,17 @@ class CrossSubjectEvaluator:
         model: Optional[TransferModel] = None,
     ) -> np.ndarray:
         """
-        提取特征
+        Extract features
         
         Args:
-            X: 输入数据
-            model: 可选的模型（用于获取特征维度）
+            X: input data
+            model: optional model used to read the feature dimension
             
         Returns:
-            标准化后的特征
+            standardised features
         """
         if self.feature_extractor is None:
-            # 使用随机初始化的网络提取特征
+            # use a randomly initialised network to extract features
             n_channels = X.shape[1]
             n_times = X.shape[2]
             
@@ -217,12 +217,12 @@ class CrossSubjectEvaluator:
             
             with torch.no_grad():
                 if X.ndim == 3:
-                    X = X[:, np.newaxis, :, :]  # 添加通道维度
+                    X = X[:, np.newaxis, :, :]  # add the channel axis
                 X_tensor = torch.FloatTensor(X).to(self.device)
                 features = dummy_model.get_features(X_tensor)
                 return features.cpu().numpy()
         
-        # 使用训练好的模型
+        # use the trained model
         model.eval()
         with torch.no_grad():
             if X.ndim == 3:
@@ -239,15 +239,15 @@ class CrossSubjectEvaluator:
         verbose: bool = True,
     ) -> CrossSubjectReport:
         """
-        Leave-One-Subject-Out 评估
+        Leave-One-Subject-Out evaluation
         
-        每个受试者轮流作为测试集，其余作为训练集
+        Each subject is the test set in turn, the rest form the training set
         
         Args:
-            subject_data: 字典，key为受试者ID，value为(data, labels)
-            epochs: 训练轮数
-            batch_size: 批量大小
-            verbose: 是否打印详细信息
+            subject_data: dict mapping subject id to (data, labels)
+            epochs: number of epochs
+            batch_size: batch size
+            verbose: whether to print details
             
         Returns:
             CrossSubjectReport
@@ -264,7 +264,7 @@ class CrossSubjectEvaluator:
             if verbose:
                 logger.info(f"[{i+1}/{n_subjects}] Testing on subject {test_subject}")
             
-            # 准备训练数据（排除测试受试者）
+            # training data (all subjects except the held-out one)
             train_subjects = [s for s in subject_ids if s != test_subject]
             
             X_train_list = []
@@ -278,10 +278,10 @@ class CrossSubjectEvaluator:
             X_train = np.concatenate(X_train_list, axis=0)
             y_train = np.concatenate(y_train_list, axis=0)
             
-            # 测试数据
+            # test data
             X_test, y_test = subject_data[test_subject]
             
-            # 创建模型
+            # build the model
             n_channels = X_train.shape[1]
             n_times = X_train.shape[2]
             n_classes = len(np.unique(y_train))
@@ -289,7 +289,7 @@ class CrossSubjectEvaluator:
             model = self.model_fn(n_channels, n_times, n_classes)
             trainer = TransferTrainer(model, self.config)
             
-            # 创建数据加载器
+            # build the data loader
             train_dataset = EEGDataset(X_train, y_train)
             train_loader = DataLoader(
                 train_dataset,
@@ -306,11 +306,11 @@ class CrossSubjectEvaluator:
                 num_workers=0,
             )
             
-            # 训练
+            # train
             try:
                 trainer.train(train_loader, epochs=epochs)
                 
-                # 评估
+                # evaluate
                 eval_results = trainer.evaluate(test_loader)
                 
                 self.results[test_subject] = SubjectResult(
@@ -345,7 +345,7 @@ class CrossSubjectEvaluator:
                     test_samples=len(X_test),
                 )
         
-        # 计算统计信息
+        # summary statistics
         accuracies = [r.accuracy for r in self.results.values()]
         balanced_accs = [r.balanced_accuracy for r in self.results.values()]
         
@@ -355,10 +355,10 @@ class CrossSubjectEvaluator:
             std_accuracy=np.std(accuracies),
         )
         
-        # 添加域偏移分析
+        # add the domain shift analysis
         report.domain_shift_analysis = self._analyze_domain_shift(subject_data)
         
-        # 添加统计检验
+        # add the statistical tests
         report.statistical_tests = self._perform_statistical_tests()
         
         if verbose:
@@ -375,16 +375,16 @@ class CrossSubjectEvaluator:
         verbose: bool = True,
     ) -> CrossSubjectReport:
         """
-        K-fold 跨受试者评估
+        K-fold cross-subject evaluation
         
-        按受试者ID分组进行K折交叉验证
+        K-fold cross-validation grouped by subject id
         
         Args:
-            subject_data: 字典，key为受试者ID，value为(data, labels)
-            n_folds: 折数
-            epochs: 训练轮数
-            batch_size: 批量大小
-            verbose: 是否打印详细信息
+            subject_data: dict mapping subject id to (data, labels)
+            n_folds: number of folds
+            epochs: number of epochs
+            batch_size: batch size
+            verbose: whether to print details
             
         Returns:
             CrossSubjectReport
@@ -395,7 +395,7 @@ class CrossSubjectEvaluator:
         if verbose:
             logger.info(f"K-fold subject evaluation: {n_folds} folds, {n_subjects} subjects")
         
-        # 按受试者分组
+        # group by subject
         kfold = KFold(n_splits=n_folds, shuffle=True, random_state=42)
         
         self.results = {}
@@ -405,7 +405,7 @@ class CrossSubjectEvaluator:
             if verbose:
                 logger.info(f"Fold {fold+1}/{n_folds}")
             
-            # 获取训练和测试受试者
+            # training and test subjects of this fold
             train_subjects = [subject_ids[i] for i in train_idx]
             test_subjects = [subject_ids[i] for i in test_idx]
             
@@ -413,7 +413,7 @@ class CrossSubjectEvaluator:
                 logger.info(f"  Train subjects: {train_subjects}")
                 logger.info(f"  Test subjects: {test_subjects}")
             
-            # 收集数据
+            # collect the data
             X_train_list = []
             y_train_list = []
             
@@ -436,7 +436,7 @@ class CrossSubjectEvaluator:
             X_test = np.concatenate(X_test_list, axis=0)
             y_test = np.concatenate(y_test_list, axis=0)
             
-            # 创建模型
+            # build the model
             n_channels = X_train.shape[1]
             n_times = X_train.shape[2]
             n_classes = len(np.unique(y_train))
@@ -444,7 +444,7 @@ class CrossSubjectEvaluator:
             model = self.model_fn(n_channels, n_times, n_classes)
             trainer = TransferTrainer(model, self.config)
             
-            # 创建数据加载器
+            # build the data loader
             train_dataset = EEGDataset(X_train, y_train)
             train_loader = DataLoader(
                 train_dataset,
@@ -461,7 +461,7 @@ class CrossSubjectEvaluator:
                 num_workers=0,
             )
             
-            # 训练和评估
+            # train and evaluate
             try:
                 trainer.train(train_loader, epochs=epochs)
                 eval_results = trainer.evaluate(test_loader)
@@ -472,7 +472,7 @@ class CrossSubjectEvaluator:
                 if verbose:
                     logger.info(f"  Fold {fold+1} accuracy: {fold_acc:.4f}")
                 
-                # 记录每个测试受试者的结果
+                # record the result of every test subject
                 start_idx = 0
                 for subj_id in test_subjects:
                     _, y_subj = subject_data[subj_id]
@@ -480,7 +480,7 @@ class CrossSubjectEvaluator:
                     
                     self.results[subj_id] = SubjectResult(
                         subject_id=subj_id,
-                        accuracy=eval_results['accuracy'],  # 同一fold使用相同模型
+                        accuracy=eval_results['accuracy'],  # same model for the whole fold
                         balanced_accuracy=balanced_accuracy_score(
                             eval_results['labels'],
                             eval_results['predictions']
@@ -497,7 +497,7 @@ class CrossSubjectEvaluator:
                 logger.error(f"Fold {fold+1} failed: {e}")
                 fold_accuracies.append(0.0)
         
-        # 计算统计信息
+        # summary statistics
         accuracies = [r.accuracy for r in self.results.values()]
         
         report = CrossSubjectReport(
@@ -519,33 +519,33 @@ class CrossSubjectEvaluator:
         method: str = 'coral',
     ) -> Tuple[np.ndarray, List[int]]:
         """
-        计算受试者间相似度矩阵
+        Compute the subject similarity matrix
         
-        基于特征分布的相似性
+        Similarity based on the feature distribution
         
         Args:
-            subject_data: 受试者数据
-            method: 相似度计算方法 ('coral', 'mmd', 'euclidean')
+            subject_data: per-subject data
+            method: similarity metric ('coral', 'mmd', 'euclidean')
             
         Returns:
-            (相似度矩阵, 受试者ID列表)
+            (similarity matrix, list of subject ids)
         """
         subject_ids = sorted(subject_data.keys())
         n_subjects = len(subject_ids)
         
-        # 提取每个受试者的特征统计量
+        # feature statistics of every subject
         subject_stats = {}
         
         for subj_id in subject_ids:
             X, _ = subject_data[subj_id]
             
-            # 简化为计算均值和协方差
-            mean = X.mean(axis=(0, 2))  # 通道维度的均值
-            # 计算通道间协方差
+            # reduced to mean and covariance
+            mean = X.mean(axis=(0, 2))  # mean per channel
+            # covariance across channels
             X_flat = X.reshape(X.shape[0], -1)
             cov = np.cov(X_flat, rowvar=False)
             
-            # 采样以减少计算量
+            # subsample to save compute
             n_samples = min(100, X.shape[0])
             indices = np.random.choice(X.shape[0], n_samples, replace=False)
             X_sample = X[indices]
@@ -557,7 +557,7 @@ class CrossSubjectEvaluator:
                 'features': X_sample_flat,
             }
         
-        # 计算距离矩阵
+        # distance matrix
         distance_matrix = np.zeros((n_subjects, n_subjects))
         
         for i, subj_i in enumerate(subject_ids):
@@ -569,18 +569,18 @@ class CrossSubjectEvaluator:
                     feat_j = subject_stats[subj_j]['features']
                     
                     if method == 'coral':
-                        # CORAL距离
+                        # CORAL distance
                         cov_i = subject_stats[subj_i]['cov']
                         cov_j = subject_stats[subj_j]['cov']
                         dist = np.sum((cov_i - cov_j) ** 2) / 4
                     elif method == 'euclidean':
-                        # 均值欧氏距离
+                        # euclidean distance between means
                         dist = np.linalg.norm(
                             subject_stats[subj_i]['mean'] - 
                             subject_stats[subj_j]['mean']
                         )
                     elif method == 'mmd':
-                        # 最大均值差异
+                        # maximum mean discrepancy
                         dist = self._compute_mmd(
                             feat_i[:50], 
                             feat_j[:50]
@@ -591,7 +591,7 @@ class CrossSubjectEvaluator:
                     distance_matrix[i, j] = dist
                     distance_matrix[j, i] = dist
         
-        # 转换为相似度（距离越小，相似度越高）
+        # turn distance into similarity (smaller distance, higher similarity)
         max_dist = distance_matrix.max()
         similarity_matrix = 1 - distance_matrix / (max_dist + 1e-6)
         
@@ -604,15 +604,15 @@ class CrossSubjectEvaluator:
         sigma: float = 1.0,
     ) -> float:
         """
-        计算最大均值差异 (Maximum Mean Discrepancy)
+        Compute the Maximum Mean Discrepancy (MMD)
         
         Args:
-            X: 源域特征
-            Y: 目标域特征
-            sigma: 高斯核带宽
+            X: source domain features
+            Y: target domain features
+            sigma: Gaussian kernel bandwidth
             
         Returns:
-            MMD值
+            MMD value
         """
         def gaussian_kernel(x, y, sigma):
             diff = x[:, np.newaxis, :] - y[np.newaxis, :, :]
@@ -630,20 +630,20 @@ class CrossSubjectEvaluator:
         subject_data: Dict[int, Tuple[np.ndarray, np.ndarray]],
     ) -> Dict[str, Any]:
         """
-        分析域偏移
+        Analyse the domain shift
         
-        计算不同受试者之间的域偏移统计量
+        Domain shift statistics between subjects
         
         Args:
-            subject_data: 受试者数据
+            subject_data: per-subject data
             
         Returns:
-            域偏移分析结果
+            domain shift analysis results
         """
         subject_ids = sorted(subject_data.keys())
         n_subjects = len(subject_ids)
         
-        # 计算每对受试者之间的域距离
+        # domain distance of every subject pair
         distances = []
         
         for i, subj_i in enumerate(subject_ids):
@@ -652,12 +652,12 @@ class CrossSubjectEvaluator:
                     X_i, _ = subject_data[subj_i]
                     X_j, _ = subject_data[subj_j]
                     
-                    # 采样
+                    # subsample
                     n = min(50, X_i.shape[0], X_j.shape[0])
                     X_i_sample = X_i[:n].reshape(n, -1)
                     X_j_sample = X_j[:n].reshape(n, -1)
                     
-                    # 计算CORAL距离
+                    # CORAL distance
                     dist = self._compute_mmd(X_i_sample, X_j_sample)
                     distances.append(dist)
         
@@ -675,19 +675,19 @@ class CrossSubjectEvaluator:
         self,
     ) -> Dict[str, Any]:
         """
-        执行统计检验
+        Run statistical tests
         
-        分析跨受试者准确率的统计显著性
+        Statistical significance of the cross-subject accuracy
         
         Returns:
-            统计检验结果
+            statistical test results
         """
         if len(self.results) < 2:
             return {}
         
         accuracies = np.array([r.accuracy for r in self.results.values()])
         
-        # 基本统计
+        # basic statistics
         result = {
             'n_subjects': len(accuracies),
             'mean': float(accuracies.mean()),
@@ -697,8 +697,8 @@ class CrossSubjectEvaluator:
             'q75': float(np.percentile(accuracies, 75)),
         }
         
-        # 单样本t检验：是否显著高于随机水平
-        n_classes = 2  # 假设二分类
+        # one-sample t-test: significantly above chance?
+        n_classes = 2  # assume binary classification
         random_level = 1.0 / n_classes
         
         if len(accuracies) > 1:
@@ -709,7 +709,7 @@ class CrossSubjectEvaluator:
                 'significant': bool(p_value < 0.05),
             }
         
-        # 置信区间
+        # confidence interval
         if len(accuracies) > 1:
             ci = stats.t.interval(
                 0.95, 
@@ -732,21 +732,21 @@ class CrossSubjectEvaluator:
         method: str = 'domain_distance',
     ) -> Dict[int, float]:
         """
-        计算自适应样本权重
+        Compute adaptive sample weights
         
-        根据源域样本与目标域的相似度调整权重
+        Reweight source samples by their similarity to the target domain
         
         Args:
-            source_subject: 源域受试者ID
-            target_subject: 目标域受试者ID
-            subject_data: 所有受试者数据
-            method: 加权方法
+            source_subject: source subject id
+            target_subject: target subject id
+            subject_data: data of all subjects
+            method: weighting method
             
         Returns:
-            受试者ID到权重的映射
+            mapping from subject id to weight
         """
         if method == 'domain_distance':
-            # 基于域距离的权重
+            # weights from the domain distance
             X_target, _ = subject_data[target_subject]
             target_mean = X_target.mean(axis=(0, 2))
             
@@ -758,21 +758,21 @@ class CrossSubjectEvaluator:
                     continue
                 
                 X_mean = X.mean(axis=(0, 2))
-                # 距离越小，权重越大
+                # smaller distance, larger weight
                 distance = np.linalg.norm(X_mean - target_mean)
                 weight = 1.0 / (distance + 1e-6)
                 
                 weights[subj_id] = weight
                 total_weight += weight
             
-            # 归一化
+            # normalise
             for subj_id in weights:
                 weights[subj_id] /= total_weight
             
             return weights
         
         elif method == 'similarity':
-            # 基于相似度矩阵的权重
+            # weights from the similarity matrix
             similarity, subject_ids = self.compute_subject_similarity(
                 subject_data, method='coral'
             )
@@ -784,7 +784,7 @@ class CrossSubjectEvaluator:
                 if subj_id != target_subject:
                     weights[subj_id] = max(0, similarity[target_idx, i])
             
-            # 归一化
+            # normalise
             total = sum(weights.values())
             if total > 0:
                 for subj_id in weights:
@@ -793,7 +793,7 @@ class CrossSubjectEvaluator:
             return weights
         
         else:
-            # 均匀权重
+            # uniform weights
             return {k: 1.0 for k in subject_data.keys() if k != target_subject}
     
     def generate_comparison_report(
@@ -802,14 +802,14 @@ class CrossSubjectEvaluator:
         transfer_results: CrossSubjectReport,
     ) -> str:
         """
-        生成迁移前后对比报告
+        Build the before/after transfer comparison report
         
         Args:
-            baseline_results: 基线（无迁移）结果
-            transfer_results: 迁移学习结果
+            baseline_results: baseline (no transfer) results
+            transfer_results: transfer learning results
             
         Returns:
-            格式化的对比报告
+            formatted comparison report
         """
         lines = [
             "=" * 60,
@@ -838,7 +838,7 @@ class CrossSubjectEvaluator:
         lines.append(f"  Absolute: {improvement:+.4f}")
         lines.append(f"  Relative: {relative_improvement:+.2f}%")
         
-        # 逐受试者对比
+        # per-subject comparison
         lines.extend([
             "",
             "Per-Subject Comparison:",
@@ -870,12 +870,12 @@ class CrossSubjectEvaluator:
 
 class DomainShiftAnalyzer:
     """
-    域偏移分析器
+    Domain shift analyser
     
-    专门用于分析EEG跨受试者数据中的域偏移问题
+    Dedicated to the domain shift problem in cross-subject EEG data
     
     Args:
-        reference_subject: 参考受试者（通常选择数据质量最好的）
+        reference_subject: reference subject (usually the cleanest recording)
     """
     
     def __init__(self, reference_subject: Optional[int] = None):
@@ -887,26 +887,26 @@ class DomainShiftAnalyzer:
         X: np.ndarray,
     ) -> Dict[str, np.ndarray]:
         """
-        计算数据分布统计量
+        Compute the statistics of a data distribution
         
         Args:
-            X: EEG数据 (n_samples, n_channels, n_times)
+            X: EEG data (n_samples, n_channels, n_times)
             
         Returns:
-            统计量字典
+            dict of statistics
         """
-        # 计算每个通道的统计量
+        # per-channel statistics
         n_channels = X.shape[1]
         n_times = X.shape[2]
         
-        # 均值
+        # mean
         mean_per_channel = X.mean(axis=(0, 2))  # (n_channels,)
         
-        # 标准差
+        # standard deviation
         std_per_channel = X.std(axis=(0, 2))  # (n_channels,)
         
-        # 功率谱密度（简化）
-        # 使用时间维度的方差作为功率代理
+        # power spectral density (simplified)
+        # variance over time as a power proxy
         power_per_channel = (X ** 2).mean(axis=(0, 2))
         
         return {
@@ -923,28 +923,28 @@ class DomainShiftAnalyzer:
         X2: np.ndarray,
     ) -> Dict[str, float]:
         """
-        比较两个数据分布的差异
+        Compare two data distributions
         
         Args:
-            X1, X2: 两个EEG数据集
+            X1, X2: two EEG datasets
             
         Returns:
-            差异度量字典
+            dict of discrepancy measures
         """
-        # 计算各自的统计量
+        # statistics of each set
         stats1 = self.compute_distribution_stats(X1)
         stats2 = self.compute_distribution_stats(X2)
         
-        # 均值差异
+        # difference in means
         mean_diff = np.abs(stats1['mean'] - stats2['mean']).mean()
         
-        # 标准差差异
+        # difference in standard deviations
         std_diff = np.abs(stats1['std'] - stats2['std']).mean()
         
-        # 功率差异
+        # difference in power
         power_diff = np.abs(stats1['power'] - stats2['power']).mean()
         
-        # 总体分布差异（简化）
+        # overall distribution difference (simplified)
         overall_diff = np.abs(stats1['overall_mean'] - stats2['overall_mean'])
         
         return {
@@ -961,35 +961,35 @@ class DomainShiftAnalyzer:
         X2: np.ndarray,
     ) -> float:
         """
-        计算协方差矩阵距离
+        Compute the distance between covariance matrices
         
-        使用多种距离度量
+        Several distance measures are used
         
         Args:
-            X1, X2: 两个数据集
+            X1, X2: two datasets
             
         Returns:
-            CORAL距离
+            CORAL distance
         """
-        # 展平数据
+        # flatten the data
         X1_flat = X1.reshape(X1.shape[0], -1)
         X2_flat = X2.reshape(X2.shape[0], -1)
         
-        # 采样
+        # subsample
         n = min(100, X1_flat.shape[0], X2_flat.shape[0])
         X1_sample = X1_flat[:n]
         X2_sample = X2_flat[:n]
         
-        # 协方差矩阵
+        # covariance matrix
         cov1 = np.cov(X1_sample, rowvar=False)
         cov2 = np.cov(X2_sample, rowvar=False)
         
-        # 添加正则化确保可逆
+        # add regularisation to keep it invertible
         reg = 1e-3 * np.eye(cov1.shape[0])
         cov1 += reg
         cov2 += reg
         
-        # CORAL距离
+        # CORAL distance
         coral_dist = np.sum((cov1 - cov2) ** 2) / 4
         
         return float(coral_dist)
@@ -999,13 +999,13 @@ class DomainShiftAnalyzer:
         subject_data: Dict[int, Tuple[np.ndarray, np.ndarray]],
     ) -> Dict[int, Dict[str, Any]]:
         """
-        分析所有受试者的分布特征
+        Analyse the distribution of every subject
         
         Args:
-            subject_data: 受试者数据
+            subject_data: per-subject data
             
         Returns:
-            每个受试者的分析结果
+            per-subject analysis results
         """
         results = {}
         
@@ -1028,13 +1028,13 @@ class DomainShiftAnalyzer:
         subject_data: Dict[int, Tuple[np.ndarray, np.ndarray]],
     ) -> str:
         """
-        生成域偏移报告
+        Build the domain shift report
         
         Args:
-            subject_data: 受试者数据
+            subject_data: per-subject data
             
         Returns:
-            格式化的报告
+            formatted report
         """
         subject_ids = sorted(subject_data.keys())
         n_subjects = len(subject_ids)
@@ -1047,7 +1047,7 @@ class DomainShiftAnalyzer:
             "",
         ]
         
-        # 计算所有对的距离
+        # distances of all pairs
         distances = []
         for i in range(n_subjects):
             for j in range(i + 1, n_subjects):
@@ -1072,7 +1072,7 @@ class DomainShiftAnalyzer:
                 "Top 5 most similar pairs:",
             ])
             
-            # 按距离排序
+            # sort by distance
             distances_sorted = sorted(distances, key=lambda x: x[2])
             for subj_i, subj_j, dist in distances_sorted[:5]:
                 lines.append(f"  ({subj_i}, {subj_j}): {dist:.6f}")
@@ -1090,10 +1090,10 @@ class DomainShiftAnalyzer:
         return "\n".join(lines)
 
 
-# 导入torch（可能在函数中需要）
+# torch is imported here because some functions need it
 import torch
 
-# 导出
+# exports
 __all__ = [
     'SubjectResult',
     'CrossSubjectReport',

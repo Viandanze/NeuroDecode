@@ -360,7 +360,7 @@ def run_benchmark(args):
             results[name][key] = res
             log.info(f"{key} {name:>9s}: acc={res['accuracy_mean']:.3f} "
                      f"+/-{res['accuracy_std']:.3f} kappa={res['kappa_mean']:.3f}")
-            # 每个模型跑完就落盘，进程被中断也不用重跑已完成的
+            # write the results after every model, so an interrupted run keeps what finished
             _write_outputs(outdir, args, results, _summarize(results, args.models), complete=False)
 
     summary = _summarize(results, args.models)

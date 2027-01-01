@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """
 Transfer Learning Script for EEG-based BCI
-迁移学习执行脚本
+Transfer learning runner
 
-支持多种模式:
-- pretrain_finetune: 预训练 + 微调
-- dann: 域对抗迁移
-- coral: CORAL对齐
-- loso: 完整LOSO评估
-- compare: 对比所有迁移策略
+Supported modes:
+- pretrain_finetune: pretrain + fine-tune
+- dann: domain adversarial transfer
+- coral: CORAL alignment
+- loso: full LOSO evaluation
+- compare: compare every transfer strategy
 
 Usage:
     python scripts/transfer_learn.py --mode loso --data_path ./data/
@@ -30,7 +30,7 @@ import numpy as np
 import torch
 from torch.utils.data import DataLoader
 
-# 添加项目根目录到路径
+# put the project root on sys.path
 project_root = Path(__file__).parent.parent
 sys.path.insert(0, str(project_root))
 
@@ -52,7 +52,7 @@ from src.data.loader import (
     BINARY_EVENT_ID, create_train_test_split,
 )
 
-# 配置日志
+# configure logging
 logging.basicConfig(
     level=logging.INFO,
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
@@ -61,13 +61,13 @@ logger = logging.getLogger(__name__)
 
 
 def parse_args():
-    """解析命令行参数"""
+    """Parse the command line arguments"""
     parser = argparse.ArgumentParser(
         description='EEG BCI Transfer Learning',
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
     
-    # 模式选择
+    # mode selection
     parser.add_argument(
         '--mode',
         type=str,
@@ -76,7 +76,7 @@ def parse_args():
         help='Transfer learning mode',
     )
     
-    # 数据相关
+    # data
     parser.add_argument(
         '--data_path',
         type=str,
@@ -101,7 +101,7 @@ def parse_args():
         help='Use synthetic data when real data unavailable',
     )
     
-    # 训练参数
+    # training parameters
     parser.add_argument(
         '--epochs',
         type=int,
@@ -139,7 +139,7 @@ def parse_args():
         help='CORAL alignment weight',
     )
     
-    # 冻结策略
+    # freezing strategy
     parser.add_argument(
         '--freeze_strategy',
         type=str,
@@ -160,7 +160,7 @@ def parse_args():
         help='Classifier layer learning rate factor',
     )
     
-    # 输出相关
+    # output
     parser.add_argument(
         '--output',
         type=str,
@@ -178,7 +178,7 @@ def parse_args():
         help='Verbose output',
     )
     
-    # 设备
+    # device
     parser.add_argument(
         '--device',
         type=str,
@@ -186,7 +186,7 @@ def parse_args():
         help='Device (auto/cuda/cpu)',
     )
     
-    # 随机种子
+    # random seed
     parser.add_argument(
         '--seed',
         type=int,
@@ -199,13 +199,13 @@ def parse_args():
 
 def parse_subject_range(range_str: str) -> List[int]:
     """
-    解析受试者范围字符串
+    Parse a subject range string
     
     Args:
-        range_str: 范围字符串，如 '1-80' 或 '1,2,3,5,10'
+        range_str: range string such as '1-80' or '1,2,3,5,10'
         
     Returns:
-        受试者ID列表
+        list of subject ids
     """
     range_str = range_str.strip()
     
@@ -225,16 +225,16 @@ def load_data(
     use_synthetic: bool = False,
 ) -> Dict[int, Tuple[np.ndarray, np.ndarray]]:
     """
-    加载数据
+    Load the data
     
     Args:
-        data_path: 数据路径
-        source_range: 源域受试者范围
-        target_range: 目标域受试者范围
-        use_synthetic: 是否使用合成数据
+        data_path: path to the data
+        source_range: source domain subject range
+        target_range: target domain subject range
+        use_synthetic: whether to use synthetic data
         
     Returns:
-        受试者数据字典
+        dict of subject data
     """
     source_subjects = parse_subject_range(source_range)
     target_subjects = parse_subject_range(target_range)
@@ -243,14 +243,14 @@ def load_data(
     logger.info(f"Loading data for {len(all_subjects)} subjects")
     
     try:
-        # 尝试加载真实数据
+        # try to load the real data
         raw_dict = load_physionet_data(
             data_path=data_path,
             subjects=all_subjects,
             runs=[4, 8, 12],  # Left/right fist motor imagery runs
         )
         
-        # 提取epochs
+        # extract the epochs
         subject_data = {}
         for subj_id in all_subjects:
             if subj_id in raw_dict:
@@ -287,37 +287,37 @@ def generate_synthetic_data(
     samples_per_subject: int = 100,
 ) -> Dict[int, Tuple[np.ndarray, np.ndarray]]:
     """
-    生成合成EEG数据用于测试
+    Generate synthetic EEG data for testing
     
     Args:
-        subject_ids: 受试者ID列表
-        n_channels: 通道数
-        n_times: 时间点数
-        n_classes: 类别数
-        samples_per_subject: 每个受试者的样本数
+        subject_ids: list of subject ids
+        n_channels: number of channels
+        n_times: number of time samples
+        n_classes: number of classes
+        samples_per_subject: samples per subject
         
     Returns:
-        合成数据字典
+        dict of synthetic data
     """
     np.random.seed(42)
     
     subject_data = {}
     
     for subj_id in subject_ids:
-        # 使用不同的种子模拟个体差异
+        # different seeds imitate individual differences
         np.random.seed(subj_id * 1000)
         
         X = np.random.randn(samples_per_subject, n_channels, n_times).astype(np.float32)
         y = np.random.randint(0, n_classes, size=samples_per_subject)
         
-        # 添加类别相关的模式
+        # add class-dependent patterns
         for c in range(n_classes):
             mask = y == c
-            # 添加简单的类别区分模式
+            # add a simple class-discriminative pattern
             pattern = np.sin(np.linspace(0, 4*np.pi, n_times))
-            X[mask, :8, :] += pattern * 0.5 * (c + 1)  # 前8通道
+            X[mask, :8, :] += pattern * 0.5 * (c + 1)  # first 8 channels
         
-        # 添加受试者特定的偏移
+        # add a subject-specific offset
         subject_offset = np.random.randn(n_channels, n_times) * 0.2
         X += subject_offset
         
@@ -336,31 +336,31 @@ def run_pretrain_finetune(
     batch_size: int = 64,
 ) -> Dict[str, Any]:
     """
-    运行预训练-微调流程
+    Run the pretrain-finetune pipeline
     
     Args:
-        subject_data: 所有受试者数据
-        source_subjects: 源域受试者列表
-        target_subjects: 目标域受试者列表
-        config: 迁移配置
-        epochs: 训练轮数
-        batch_size: 批量大小
+        subject_data: data of all subjects
+        source_subjects: list of source subjects
+        target_subjects: list of target subjects
+        config: transfer configuration
+        epochs: number of epochs
+        batch_size: batch size
         
     Returns:
-        结果字典
+        dict of results
     """
     logger.info("=" * 60)
     logger.info("Running Pretrain-Finetune Transfer Learning")
     logger.info("=" * 60)
     
-    # 分离源域和目标域数据
+    # split source and target domain data
     source_data = {k: subject_data[k] for k in source_subjects if k in subject_data}
     target_data = {k: subject_data[k] for k in target_subjects if k in subject_data}
     
     if len(source_data) == 0 or len(target_data) == 0:
         raise ValueError("Insufficient source or target data")
     
-    # 预训练
+    # pretrain
     logger.info(f"\nPhase 1: Pretraining on {len(source_data)} source subjects")
     pretrained_model = pretrain_on_subjects(
         subject_data=source_data,
@@ -368,7 +368,7 @@ def run_pretrain_finetune(
         n_epochs=epochs // 2,
     )
     
-    # 微调 - 在每个目标受试者上
+    # fine-tune on every target subject
     logger.info(f"\nPhase 2: Finetuning on {len(target_data)} target subjects")
     
     results = {}
@@ -378,15 +378,15 @@ def run_pretrain_finetune(
         
         logger.info(f"\nFinetuning on target subject {target_id}")
         
-        # 获取该目标受试者的数据
+        # data of this target subject
         X_target, y_target = target_data[target_id]
         
-        # 分割训练和测试
+        # split into train and test
         n_train = int(len(X_target) * 0.7)
         target_train = (X_target[:n_train], y_target[:n_train])
         target_test = (X_target[n_train:], y_target[n_train:])
         
-        # 微调
+        # fine-tune
         finetuned_model, finetune_result = finetune_on_target(
             pretrained_model=pretrained_model,
             source_data=(
@@ -398,7 +398,7 @@ def run_pretrain_finetune(
             n_epochs=epochs // 2,
         )
         
-        # 评估
+        # evaluate
         from torch.utils.data import DataLoader
         
         test_dataset = EEGDataset(target_test[0], target_test[1])
@@ -414,7 +414,7 @@ def run_pretrain_finetune(
         
         logger.info(f"Subject {target_id}: Test Accuracy = {eval_result['accuracy']:.4f}")
     
-    # 汇总
+    # aggregate
     accuracies = [r['test_accuracy'] for r in results.values()]
     
     return {
@@ -436,44 +436,44 @@ def run_dann(
     batch_size: int = 64,
 ) -> Dict[str, Any]:
     """
-    运行DANN域对抗迁移
+    Run DANN domain adversarial transfer
     
     Args:
-        subject_data: 所有受试者数据
-        source_subjects: 源域受试者列表
-        target_subjects: 目标域受试者列表
-        config: 迁移配置
-        epochs: 训练轮数
-        batch_size: 批量大小
+        subject_data: data of all subjects
+        source_subjects: list of source subjects
+        target_subjects: list of target subjects
+        config: transfer configuration
+        epochs: number of epochs
+        batch_size: batch size
         
     Returns:
-        结果字典
+        dict of results
     """
     logger.info("=" * 60)
     logger.info("Running DANN (Domain Adversarial Neural Network)")
     logger.info("=" * 60)
     
-    # 准备数据
+    # prepare the data
     source_data = {k: subject_data[k] for k in source_subjects if k in subject_data}
     target_data = {k: subject_data[k] for k in target_subjects if k in subject_data}
     
-    # 合并源域数据
+    # concatenate the source domain data
     X_source = np.concatenate([v[0] for v in source_data.values()])
     y_source = np.concatenate([v[1] for v in source_data.values()])
     
-    # 获取一个目标受试者用于测试
+    # pick one target subject for testing
     test_target_id = target_subjects[0] if target_subjects else None
     X_test, y_test = target_data.get(test_target_id, (None, None))
     
     if X_test is None:
         raise ValueError("No target data available")
     
-    # 创建模型
+    # build the model
     n_channels = X_source.shape[1]
     n_times = X_source.shape[2]
     n_classes = len(np.unique(y_source))
     
-    # 更新配置为DANN模式
+    # switch the config to DANN mode
     dann_config = TransferConfig(
         mode=TransferMode.DANN,
         freeze_strategy=FreezeStrategy.DISCRIMINATIVE,
@@ -490,17 +490,17 @@ def run_dann(
         config=dann_config,
     )
     
-    # 创建数据加载器
+    # build the data loader
     source_dataset = EEGDataset(X_source, y_source)
     target_dataset = EEGDataset(X_test, np.zeros(len(X_test)))
     
     source_loader = DataLoader(source_dataset, batch_size=batch_size, shuffle=True)
     target_loader = DataLoader(target_dataset, batch_size=batch_size, shuffle=True)
     
-    # 训练
+    # train
     trainer = TransferTrainer(model, dann_config)
     
-    # 创建配对加载器
+    # build the paired loader
     class PairedDataLoader:
         def __init__(self, source, target):
             self.source = source
@@ -534,7 +534,7 @@ def run_dann(
         epochs=epochs,
     )
     
-    # 评估
+    # evaluate
     test_dataset = EEGDataset(X_test, y_test)
     test_loader = DataLoader(test_dataset, batch_size=batch_size, shuffle=False)
     eval_result = trainer.evaluate(test_loader)
@@ -556,44 +556,44 @@ def run_coral(
     batch_size: int = 64,
 ) -> Dict[str, Any]:
     """
-    运行CORAL对齐
+    Run CORAL alignment
     
     Args:
-        subject_data: 所有受试者数据
-        source_subjects: 源域受试者列表
-        target_subjects: 目标域受试者列表
-        config: 迁移配置
-        epochs: 训练轮数
-        batch_size: 批量大小
+        subject_data: data of all subjects
+        source_subjects: list of source subjects
+        target_subjects: list of target subjects
+        config: transfer configuration
+        epochs: number of epochs
+        batch_size: batch size
         
     Returns:
-        结果字典
+        dict of results
     """
     logger.info("=" * 60)
     logger.info("Running CORAL (Correlation Alignment)")
     logger.info("=" * 60)
     
-    # 准备数据
+    # prepare the data
     source_data = {k: subject_data[k] for k in source_subjects if k in subject_data}
     target_data = {k: subject_data[k] for k in target_subjects if k in subject_data}
     
-    # 合并源域数据
+    # concatenate the source domain data
     X_source = np.concatenate([v[0] for v in source_data.values()])
     y_source = np.concatenate([v[1] for v in source_data.values()])
     
-    # 获取目标受试者
+    # pick the target subject
     test_target_id = target_subjects[0] if target_subjects else None
     X_test, y_test = target_data.get(test_target_id, (None, None))
     
     if X_test is None:
         raise ValueError("No target data available")
     
-    # 创建模型
+    # build the model
     n_channels = X_source.shape[1]
     n_times = X_source.shape[2]
     n_classes = len(np.unique(y_source))
     
-    # 更新配置为CORAL模式
+    # switch the config to CORAL mode
     coral_config = TransferConfig(
         mode=TransferMode.CORAL,
         freeze_strategy=FreezeStrategy.DISCRIMINATIVE,
@@ -610,14 +610,14 @@ def run_coral(
         config=coral_config,
     )
     
-    # 创建数据加载器
+    # build the data loader
     source_dataset = EEGDataset(X_source, y_source)
     target_dataset = EEGDataset(X_test, np.zeros(len(X_test)))
     
     source_loader = DataLoader(source_dataset, batch_size=batch_size, shuffle=True)
     target_loader = DataLoader(target_dataset, batch_size=batch_size, shuffle=True)
     
-    # 训练
+    # train
     trainer = TransferTrainer(model, coral_config)
     logger.info(f"Training CORAL on {len(X_source)} source samples")
     history = trainer.train(
@@ -626,7 +626,7 @@ def run_coral(
         epochs=epochs,
     )
     
-    # 评估
+    # evaluate
     test_dataset = EEGDataset(X_test, y_test)
     test_loader = DataLoader(test_dataset, batch_size=batch_size, shuffle=False)
     eval_result = trainer.evaluate(test_loader)
@@ -646,13 +646,13 @@ def run_loso_evaluation(
     batch_size: int = 64,
 ) -> CrossSubjectReport:
     """
-    运行LOSO评估
+    Run the LOSO evaluation
     
     Args:
-        subject_data: 所有受试者数据
-        config: 迁移配置
-        epochs: 训练轮数
-        batch_size: 批量大小
+        subject_data: data of all subjects
+        config: transfer configuration
+        epochs: number of epochs
+        batch_size: batch size
         
     Returns:
         CrossSubjectReport
@@ -661,12 +661,12 @@ def run_loso_evaluation(
     logger.info("Running Leave-One-Subject-Out Evaluation")
     logger.info("=" * 60)
     
-    # 创建评估器
+    # build the evaluator
     evaluator = CrossSubjectEvaluator(
         config=config,
     )
     
-    # 运行LOSO
+    # run LOSO
     report = evaluator.loso_evaluate(
         subject_data=subject_data,
         epochs=epochs,
@@ -685,18 +685,18 @@ def run_compare_all(
     batch_size: int = 64,
 ) -> Dict[str, Any]:
     """
-    对比所有迁移策略
+    Compare every transfer strategy
     
     Args:
-        subject_data: 所有受试者数据
-        source_subjects: 源域受试者列表
-        target_subjects: 目标域受试者列表
-        config: 迁移配置
-        epochs: 训练轮数
-        batch_size: 批量大小
+        subject_data: data of all subjects
+        source_subjects: list of source subjects
+        target_subjects: list of target subjects
+        config: transfer configuration
+        epochs: number of epochs
+        batch_size: batch size
         
     Returns:
-        对比结果
+        comparison results
     """
     logger.info("=" * 60)
     logger.info("Comparing All Transfer Learning Strategies")
@@ -704,10 +704,10 @@ def run_compare_all(
     
     results = {}
     
-    # 1. 基线（无迁移）
+    # 1. baseline (no transfer)
     logger.info("\n--- Baseline (No Transfer) ---")
     try:
-        # 使用少量源域数据训练，直接在目标上测试
+        # train on a little source data, test straight on the target
         X_source = np.concatenate([subject_data[k][0] for k in source_subjects if k in subject_data])
         y_source = np.concatenate([subject_data[k][1] for k in source_subjects if k in subject_data])
         
@@ -799,7 +799,7 @@ def run_compare_all(
         logger.error(f"LOSO failed: {e}")
         results['loso'] = {'mean_accuracy': 0.0}
     
-    # 生成对比表格
+    # build the comparison table
     logger.info("\n" + "=" * 60)
     logger.info("COMPARISON SUMMARY")
     logger.info("=" * 60)
@@ -829,20 +829,20 @@ def run_compare_all(
 
 def save_results(results: Dict[str, Any], output_dir: str, mode: str) -> None:
     """
-    保存结果
+    Save the results
     
     Args:
-        results: 结果字典
-        output_dir: 输出目录
-        mode: 运行模式
+        results: dict of results
+        output_dir: output directory
+        mode: run mode
     """
     output_path = Path(output_dir)
     output_path.mkdir(parents=True, exist_ok=True)
     
-    # 保存JSON
+    # write the JSON
     result_file = output_path / f"transfer_results_{mode}.json"
     
-    # 转换numpy类型为Python类型
+    # convert numpy types to plain Python types
     def convert_to_serializable(obj):
         if isinstance(obj, np.ndarray):
             return obj.tolist()
@@ -866,17 +866,17 @@ def save_results(results: Dict[str, Any], output_dir: str, mode: str) -> None:
 
 
 def main():
-    """主函数"""
+    """Main entry point"""
     args = parse_args()
     
-    # 设置随机种子
+    # seed everything
     set_seed(args.seed)
     
-    # 创建输出目录
+    # create the output directory
     output_dir = Path(args.output)
     output_dir.mkdir(parents=True, exist_ok=True)
     
-    # 解析受试者范围
+    # parse the subject ranges
     source_subjects = parse_subject_range(args.source_subjects)
     target_subjects = parse_subject_range(args.target_subjects)
     
@@ -889,7 +889,7 @@ def main():
     logger.info(f"  Base LR: {args.base_lr}")
     logger.info(f"  Device: {args.device}")
     
-    # 创建配置
+    # build the configuration
     config = TransferConfig(
         mode=TransferMode(args.mode) if args.mode in ['dann', 'coral'] else TransferMode.FINE_TUNE,
         freeze_strategy=FreezeStrategy(args.freeze_strategy),
@@ -903,7 +903,7 @@ def main():
         seed=args.seed,
     )
     
-    # 加载数据
+    # load the data
     try:
         subject_data = load_data(
             data_path=args.data_path,
@@ -928,7 +928,7 @@ def main():
         else:
             return
     
-    # 运行对应模式
+    # run the selected mode
     results = None
     
     try:
@@ -973,7 +973,7 @@ def main():
             print("\n" + report.summary())
             results = report.to_dict()
             
-            # 额外保存域偏移分析
+            # also store the domain shift analysis
             if report.domain_shift_analysis:
                 logger.info("\nDomain Shift Analysis:")
                 for k, v in report.domain_shift_analysis.items():
@@ -989,7 +989,7 @@ def main():
                 batch_size=args.batch_size,
             )
         
-        # 保存结果
+        # save the results
         if results is not None:
             save_results(results, args.output, args.mode)
             

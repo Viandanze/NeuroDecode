@@ -1,6 +1,6 @@
 """Strict within-subject cross-validation protocol.
 
-Ported from NeuroDecode_MVP (方案三) so both repos report numbers the same way.
+Ported from the MVP prototype so both repos report numbers the same way.
 
 Rules:
 1. Fixed epoch budget. No inner validation split, no early stopping and no

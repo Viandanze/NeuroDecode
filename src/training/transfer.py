@@ -1,12 +1,12 @@
 """
 Transfer Learning Module for EEG-based BCI
-实现跨受试者迁移学习，支持多种迁移策略
+Cross-subject transfer learning with several transfer strategies
 
-主要功能:
-1. Fine-tuning策略: 冻结特征层/逐层解冻/差分学习率
+Main features:
+1. Fine-tuning strategies: frozen features / gradual unfreeze / discriminative lr
 2. Domain Adaptation: DANN + CORAL
-3. Pretrain-Finetune流程
-4. Leave-One-Subject-Out评估
+3. Pretrain-Finetune workflow
+4. Leave-One-Subject-Out evaluation
 
 Author: Viandanze
 """
@@ -34,15 +34,15 @@ logger = logging.getLogger(__name__)
 
 
 class FreezeStrategy(Enum):
-    """冻结策略枚举"""
-    NONE = "none"              # 不冻结，全部可训练
-    FROZEN_BACKBONE = "frozen_backbone"  # 冻结backbone，仅训练分类头
-    GRADUAL_UNFREEZE = "gradual_unfreeze"  # 逐层解冻
-    DISCRIMINATIVE = "discriminative"  # 差分学习率
+    """Freezing strategy enum"""
+    NONE = "none"              # no freezing, everything is trainable
+    FROZEN_BACKBONE = "frozen_backbone"  # freeze the backbone, train the head only
+    GRADUAL_UNFREEZE = "gradual_unfreeze"  # unfreeze layer by layer
+    DISCRIMINATIVE = "discriminative"  # discriminative learning rates
 
 
 class TransferMode(Enum):
-    """迁移模式枚举"""
+    """Transfer mode enum"""
     FINE_TUNE = "fine_tune"
     DANN = "dann"
     CORAL = "coral"
@@ -52,21 +52,21 @@ class TransferMode(Enum):
 @dataclass
 class TransferConfig:
     """
-    迁移学习配置数据类
+    Transfer learning configuration
     
     Attributes:
-        mode: 迁移模式
-        freeze_strategy: 冻结策略
-        base_lr: 基础学习率
-        feature_lr_factor: 特征层学习率因子
-        classifier_lr_factor: 分类层学习率因子
-        weight_decay: 权重衰减
-        dann_lambda: DANN域对抗损失权重
-        coral_alpha: CORAL对齐损失权重
-        gradual_unfreeze_epochs: 逐层解冻的epoch间隔
-        warmup_epochs: 预热epoch数
-        device: 设备
-        seed: 随机种子
+        mode: transfer mode
+        freeze_strategy: freezing strategy
+        base_lr: base learning rate
+        feature_lr_factor: lr factor for the feature layers
+        classifier_lr_factor: lr factor for the classifier
+        weight_decay: weight decay
+        dann_lambda: weight of the DANN domain adversarial loss
+        coral_alpha: weight of the CORAL alignment loss
+        gradual_unfreeze_epochs: epoch interval between unfreezing steps
+        warmup_epochs: number of warmup epochs
+        device: device
+        seed: random seed
     """
     mode: TransferMode = TransferMode.FINE_TUNE
     freeze_strategy: FreezeStrategy = FreezeStrategy.DISCRIMINATIVE
@@ -80,14 +80,14 @@ class TransferConfig:
     warmup_epochs: int = 5
     device: str = "auto"
     seed: int = 42
-    # 额外参数
+    # extra arguments
     early_stopping_patience: int = 15
     batch_size: int = 64
     max_epochs: int = 100
     log_interval: int = 10
     
     def __post_init__(self):
-        """类型转换"""
+        """Coerce the types"""
         if isinstance(self.mode, str):
             self.mode = TransferMode(self.mode)
         if isinstance(self.freeze_strategy, str):
@@ -95,10 +95,10 @@ class TransferConfig:
 
 
 class _GradientReversalFn(torch.autograd.Function):
-    """autograd 版梯度反转: forward 恒等, backward 乘 -lambda。
+    """autograd gradient reversal: identity forward, multiply the gradient by -lambda backward.
 
-    必须走 torch.autograd.Function.apply, 否则反向不会生效
-    (nn.Module 上的普通 backward 方法不参与 autograd)。
+    It must be called through torch.autograd.Function.apply, otherwise the backward pass has no effect
+    (a plain backward method on an nn.Module is not part of autograd).
     """
 
     @staticmethod
@@ -113,16 +113,16 @@ class _GradientReversalFn(torch.autograd.Function):
 
 class GradientReversalLayer(nn.Module):
     """
-    梯度反转层 (Gradient Reversal Layer)
+    Gradient Reversal Layer (GRL)
 
-    前向恒等, 反向把梯度乘 -lambda, 用于 DANN (Domain Adversarial Neural Network)
+    Identity in the forward pass, multiplies the gradient by -lambda in the backward pass; used by DANN (Domain Adversarial Neural Network)
 
-    公式:
+    Formula:
         Forward: y = x
         Backward: dL/dx = -lambda * dL/dy
 
     Args:
-        lambda_: 反转强度因子
+        lambda_: reversal strength
     """
 
     def __init__(self, lambda_: float = 1.0):
@@ -130,7 +130,7 @@ class GradientReversalLayer(nn.Module):
         self.lambda_ = lambda_
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        """前向恒等; 反向由 autograd.Function 乘 -lambda"""
+        """Identity forward; backward multiplies by -lambda through autograd.Function"""
         return _GradientReversalFn.apply(x, self.lambda_)
 
     def extra_repr(self) -> str:
@@ -139,12 +139,12 @@ class GradientReversalLayer(nn.Module):
 
 class DomainClassifier(nn.Module):
     """
-    域分类器 (Domain Classifier)
+    Domain Classifier
     
-    用于DANN方法，判断样本来自源域还是目标域
-    包含GRL (Gradient Reversal Layer)
+    Used by DANN to tell whether a sample comes from the source or the target domain
+    Contains the GRL (Gradient Reversal Layer)
     
-    结构:
+    Structure:
         GlobalAvgPool -> Linear -> ReLU -> Dropout -> Linear -> Sigmoid
     """
     
@@ -156,32 +156,32 @@ class DomainClassifier(nn.Module):
     ):
         """
         Args:
-            in_features: 输入特征维度
-            hidden_dim: 隐藏层维度
-            lambda_: GRL反转强度
+            in_features: input feature dimension
+            hidden_dim: hidden layer dimension
+            lambda_: GRL reversal strength
         """
         super().__init__()
         
-        # 梯度反转层
+        # gradient reversal layer
         self.grl = GradientReversalLayer(lambda_)
         
-        # 域分类网络
+        # domain classifier network
         self.classifier = nn.Sequential(
             nn.Linear(in_features, hidden_dim),
             nn.ReLU(),
             nn.Dropout(0.5),
-            nn.Linear(hidden_dim, 1),  # 二分类: 源域/目标域
+            nn.Linear(hidden_dim, 1),  # binary: source domain / target domain
         )
     
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """
-        前向传播
+        Forward pass
         
         Args:
-            x: 特征张量
+            x: feature tensor
             
         Returns:
-            域预测概率
+            domain prediction probability
         """
         x = self.grl(x)
         x = self.classifier(x)
@@ -190,18 +190,18 @@ class DomainClassifier(nn.Module):
 
 class TransferModel(nn.Module):
     """
-    迁移学习模型包装器
+    Transfer learning model wrapper
     
-    支持多种迁移策略:
-    1. 标准迁移: backbone + 分类头
-    2. DANN: backbone + 分类头 + 域分类器
-    3. CORAL: backbone + 分类头 + CORAL损失计算
+    Supported strategies:
+    1. Standard transfer: backbone + classifier head
+    2. DANN: backbone + classifier head + domain classifier
+    3. CORAL: backbone + classifier head + CORAL loss
     
     Args:
-        backbone: 特征提取器 (EEGNet)
-        n_classes: 类别数
-        use_domain_classifier: 是否使用域分类器
-        dann_lambda: DANN的GRL强度
+        backbone: feature extractor (EEGNet)
+        n_classes: number of classes
+        use_domain_classifier: whether to attach the domain classifier
+        dann_lambda: GRL strength for DANN
     """
     
     def __init__(
@@ -217,19 +217,19 @@ class TransferModel(nn.Module):
         self.n_classes = n_classes
         self.use_domain_classifier = use_domain_classifier
         
-        # 获取backbone的输出特征维度
+        # output feature dimension of the backbone
         if hasattr(backbone, 'final_features'):
             feat_dim = backbone.final_features
         elif hasattr(backbone, 'classifier'):
-            # 从分类器获取
+            # read it from the classifier
             feat_dim = self._get_backbone_features_dim(backbone)
         else:
-            feat_dim = 64  # 默认值
+            feat_dim = 64  # fallback value
         
-        # 分类头
+        # classifier head
         self.classifier = nn.Linear(feat_dim, n_classes)
         
-        # 域分类器 (用于DANN)
+        # domain classifier (used by DANN)
         if use_domain_classifier:
             self.domain_classifier = DomainClassifier(
                 in_features=feat_dim,
@@ -240,12 +240,12 @@ class TransferModel(nn.Module):
             self.domain_classifier = None
     
     def _get_backbone_features_dim(self, backbone: nn.Module) -> int:
-        """推断backbone特征维度"""
-        # 尝试通过前向传播推断
+        """Infer the backbone feature dimension"""
+        # try to infer it with a forward pass
         try:
             dummy = torch.randn(1, 1, 64, 321)
             with torch.no_grad():
-                # 获取池化前的特征
+                # features before pooling
                 x = backbone.conv_temporal(dummy)
                 x = backbone.conv_spatial(x)
                 x = backbone.pool1(x)
@@ -259,19 +259,19 @@ class TransferModel(nn.Module):
     
     def get_features(self, x: torch.Tensor) -> torch.Tensor:
         """
-        提取特征 (用于域分析)
+        Extract features (for domain analysis)
         
         Args:
-            x: 输入EEG数据
+            x: input EEG data
             
         Returns:
-            特征向量
+            feature vector
         """
-        # 3D 输入 (B, ch, time) 补通道维，与 extract_features 保持一致
+        # 3D input (B, ch, time): add the channel axis, same as extract_features
         if x.dim() == 3:
             x = x.unsqueeze(1)
         
-        # 前向传播直到池化层
+        # forward up to the pooling layer
         x = self.backbone.conv_temporal(x)
         if hasattr(self.backbone, 'bn1'):
             x = self.backbone.bn1(x)
@@ -293,7 +293,7 @@ class TransferModel(nn.Module):
         x = self.backbone.pool2(x)
         x = self.backbone.dropout2(x)
         
-        # 展平
+        # flatten
         features = x.view(x.size(0), -1)
         return features
     
@@ -303,14 +303,14 @@ class TransferModel(nn.Module):
         return_domain: bool = False,
     ) -> Dict[str, torch.Tensor]:
         """
-        前向传播
+        Forward pass
         
         Args:
-            x: 输入数据
-            return_domain: 是否返回域预测
+            x: input data
+            return_domain: whether to return the domain prediction
             
         Returns:
-            包含分类logits和域预测的字典
+            dict with class logits and the domain prediction
         """
         features = self.get_features(x)
         logits = self.classifier(features)
@@ -325,13 +325,13 @@ class TransferModel(nn.Module):
     
     def extract_features(self, x: torch.Tensor) -> np.ndarray:
         """
-        批量提取特征
+        Extract features in batches
         
         Args:
-            x: 输入张量
+            x: input tensor
             
         Returns:
-            numpy特征数组
+            numpy array of features
         """
         self.eval()
         with torch.no_grad():
@@ -343,17 +343,17 @@ class TransferModel(nn.Module):
 
 class TransferTrainer:
     """
-    迁移学习训练器
+    Transfer learning trainer
     
-    支持:
-    1. 标准微调
-    2. DANN域对抗迁移
-    3. CORAL对齐
-    4. 逐层解冻
+    Supports:
+    1. standard fine-tuning
+    2. DANN domain adversarial transfer
+    3. CORAL alignment
+    4. gradual unfreezing
     
     Args:
-        model: TransferModel实例
-        config: TransferConfig配置
+        model: TransferModel instance
+        config: TransferConfig
     """
     
     def __init__(
@@ -364,7 +364,7 @@ class TransferTrainer:
         self.model = model
         self.config = config
         
-        # 设置设备
+        # pick the device
         if config.device == "auto":
             self.device = 'cuda' if torch.cuda.is_available() else 'cpu'
         else:
@@ -372,10 +372,10 @@ class TransferTrainer:
         
         self.model.to(self.device)
         
-        # 设置随机种子
+        # seed everything
         set_seed(config.seed)
         
-        # 训练状态
+        # training state
         self.current_epoch = 0
         self.best_accuracy = 0.0
         self.training_history = {
@@ -385,49 +385,49 @@ class TransferTrainer:
             'lr': [],
         }
         
-        # 冻结策略应用
+        # apply the freezing strategy
         self._apply_freeze_strategy()
     
     def _apply_freeze_strategy(self) -> None:
-        """应用冻结策略"""
+        """Apply the freezing strategy"""
         if self.config.freeze_strategy == FreezeStrategy.NONE:
             return
         
         if self.config.freeze_strategy == FreezeStrategy.FROZEN_BACKBONE:
-            # 冻结backbone
+            # freeze the backbone
             for param in self.model.backbone.parameters():
                 param.requires_grad = False
             logger.info("Backbone frozen, only classifier trainable")
         
         elif self.config.freeze_strategy == FreezeStrategy.GRADUAL_UNFREEZE:
-            # 准备逐层解冻，但不立即执行
+            # prepare gradual unfreezing, applied later
             self._unfreeze_schedule = []
             logger.info("Gradual unfreezing scheduled")
         
         elif self.config.freeze_strategy == FreezeStrategy.DISCRIMINATIVE:
-            # 差分学习率在optimizer中设置
+            # discriminative lr is set in the optimizer
             logger.info("Discriminative learning rates configured")
     
     def _get_optimizer(self) -> torch.optim.Optimizer:
         """
-        创建优化器，支持差分学习率
+        Create the optimizer, with discriminative learning rates
         
-        特征层: lr * feature_lr_factor
-        分类层: lr * classifier_lr_factor
+        feature layers: lr * feature_lr_factor
+        classifier: lr * classifier_lr_factor
         """
         feature_params = []
         classifier_params = []
         
-        # 分类头参数
+        # classifier head parameters
         classifier_params.extend(list(self.model.classifier.parameters()))
         
-        # 域分类器参数
+        # domain classifier parameters
         if self.model.domain_classifier is not None:
             classifier_params.extend(
                 list(self.model.domain_classifier.parameters())
             )
         
-        # Backbone参数
+        # backbone parameters
         feature_params.extend(list(self.model.backbone.parameters()))
         
         optimizer_params = [
@@ -438,7 +438,7 @@ class TransferTrainer:
         return AdamW(optimizer_params, weight_decay=self.config.weight_decay)
     
     def _get_scheduler(self, optimizer: torch.optim.Optimizer):
-        """创建学习率调度器"""
+        """Create the learning rate scheduler"""
         return CosineAnnealingWarmRestarts(
             optimizer,
             T_0=20,
@@ -452,32 +452,32 @@ class TransferTrainer:
         target_features: torch.Tensor,
     ) -> torch.Tensor:
         """
-        计算CORAL损失
+        Compute the CORAL loss
         
         CORAL = 1/4 * ||C_S - C_T||_F^2
         
-        其中C_S和C_T是源域和目标域的协方差矩阵
+        where C_S and C_T are the covariance matrices of the source and target domain
         
         Args:
-            source_features: 源域特征
-            target_features: 目标域特征
+            source_features: source domain features
+            target_features: target domain features
             
         Returns:
-            CORAL损失
+            CORAL loss
         """
         def coral_cov(x: torch.Tensor) -> torch.Tensor:
-            """计算协方差矩阵"""
+            """Compute a covariance matrix"""
             x = x - x.mean(dim=0, keepdim=True)
-            # 使用d-dimensional向量计算协方差
+            # covariance of the d-dimensional vectors
             d = x.shape[1]
-            # 添加l2正则化确保可逆
+            # add l2 regularisation to keep it invertible
             cov = torch.mm(x.t(), x) / (x.shape[0] - 1) + torch.eye(d, device=x.device) * 1e-3
             return cov
         
         c_source = coral_cov(source_features)
         c_target = coral_cov(target_features)
         
-        # Frobenius范数平方
+        # squared Frobenius norm
         loss = torch.sum((c_source - c_target) ** 2) / 4
         return loss
     
@@ -487,14 +487,14 @@ class TransferTrainer:
         domain_labels: torch.Tensor,
     ) -> torch.Tensor:
         """
-        计算DANN域对抗损失
+        Compute the DANN domain adversarial loss
         
         Args:
-            domain_logits: 域预测logits
-            domain_labels: 域标签 (0=源域, 1=目标域)
+            domain_logits: domain prediction logits
+            domain_labels: domain labels (0 = source, 1 = target)
             
         Returns:
-            域分类交叉熵损失
+            cross-entropy loss of the domain classifier
         """
         return F.binary_cross_entropy(domain_logits, domain_labels)
     
@@ -506,18 +506,18 @@ class TransferTrainer:
         target_domain_label: float = 1.0,
     ) -> Dict[str, float]:
         """
-        DANN训练一个epoch
+        Train one DANN epoch
         
-        混合源域和目标域数据训练
+        Train on a mix of source and target domain data
         
         Args:
-            loader: 包含(source_x, target_x, labels)的数据加载器
-            optimizer: 优化器
-            source_domain_label: 源域标签
-            target_domain_label: 目标域标签
+            loader: loader yielding (source_x, target_x, labels)
+            optimizer: optimizer
+            source_domain_label: source domain label
+            target_domain_label: target domain label
             
         Returns:
-            训练指标字典
+            training metrics dict
         """
         self.model.train()
         
@@ -528,35 +528,35 @@ class TransferTrainer:
         total = 0
         
         for batch in loader:
-            # 解包数据
+            # unpack the batch
             if len(batch) == 3:
                 source_x, target_x, labels = batch
             else:
                 source_x, labels = batch
                 target_x = None
             
-            # 源域数据
+            # source domain data
             source_x = source_x.to(self.device)
             labels = labels.to(self.device)
             
             optimizer.zero_grad()
             
-            # 前向传播
+            # forward pass
             outputs = self.model(source_x, return_domain=True)
             logits = outputs['logits']
             
-            # 分类损失
+            # classification loss
             class_loss = F.cross_entropy(logits, labels)
             
-            # 域对抗损失 (仅源域数据)
+            # domain adversarial loss (source data only)
             if target_x is not None and self.model.domain_classifier is not None:
                 target_x = target_x.to(self.device)
                 
-                # 合并数据用于域分类
+                # stack both domains for the domain classifier
                 combined_x = torch.cat([source_x, target_x], dim=0)
                 combined_outputs = self.model(combined_x, return_domain=True)
                 
-                # 域标签
+                # domain labels
                 n_source = source_x.size(0)
                 n_target = target_x.size(0)
                 domain_labels = torch.tensor(
@@ -564,15 +564,15 @@ class TransferTrainer:
                     device=self.device,
                 ).unsqueeze(1).float()
                 
-                # 域损失
+                # domain loss
                 domain_loss = self._compute_dann_loss(
                     combined_outputs['domain_pred'], domain_labels
                 )
                 
-                # 总损失
+                # total loss
                 loss = class_loss + self.config.dann_lambda * domain_loss
                 
-                # 反向传播
+                # backward pass
                 loss.backward()
                 optimizer.step()
                 
@@ -580,7 +580,7 @@ class TransferTrainer:
                 total_class_loss += class_loss.item()
                 total_domain_loss += domain_loss.item()
                 
-                # 统计
+                # bookkeeping
                 _, predicted = logits.max(1)
                 total += labels.size(0)
                 correct += predicted.eq(labels).sum().item()
@@ -611,17 +611,17 @@ class TransferTrainer:
         optimizer: torch.optim.Optimizer,
     ) -> Dict[str, float]:
         """
-        CORAL训练一个epoch
+        Train one CORAL epoch
         
-        交替使用源域和目标域数据
+        Alternate between source and target domain batches
         
         Args:
-            source_loader: 源域数据加载器
-            target_loader: 目标域数据加载器
-            optimizer: 优化器
+            source_loader: source domain loader
+            target_loader: target domain loader
+            optimizer: optimizer
             
         Returns:
-            训练指标字典
+            training metrics dict
         """
         self.model.train()
         
@@ -631,7 +631,7 @@ class TransferTrainer:
         correct = 0
         total = 0
         
-        # 创建目标域迭代器
+        # iterator over the target domain
         target_iter = iter(target_loader)
         
         for source_batch in source_loader:
@@ -650,21 +650,21 @@ class TransferTrainer:
             
             optimizer.zero_grad()
             
-            # 提取特征
+            # extract features
             source_features = self.model.get_features(source_x)
             target_features = self.model.get_features(target_x)
             
-            # 分类损失
+            # classification loss
             logits = self.model.classifier(source_features)
             class_loss = F.cross_entropy(logits, labels)
             
-            # CORAL损失
+            # CORAL loss
             coral_loss = self._compute_coral_loss(source_features, target_features)
             
-            # 总损失
+            # total loss
             loss = class_loss + self.config.coral_alpha * coral_loss
             
-            # 反向传播
+            # backward pass
             loss.backward()
             optimizer.step()
             
@@ -689,7 +689,7 @@ class TransferTrainer:
         loader: DataLoader,
         optimizer: torch.optim.Optimizer,
     ) -> Dict[str, float]:
-        """标准训练一个epoch"""
+        """Train one standard epoch"""
         self.model.train()
         
         total_loss = 0.0
@@ -717,7 +717,7 @@ class TransferTrainer:
         }
     
     def _validate(self, loader: DataLoader) -> Dict[str, float]:
-        """验证"""
+        """Validate"""
         self.model.eval()
         
         total_loss = 0.0
@@ -743,22 +743,22 @@ class TransferTrainer:
     
     def _gradual_unfreeze_step(self, epoch: int) -> None:
         """
-        逐层解冻步骤
+        Gradual unfreezing step
         
-        在指定epoch后解冻backbone的更多层
+        Unfreeze more backbone layers after the given epoch
         
         Args:
-            epoch: 当前epoch
+            epoch: current epoch
         """
         if self.config.freeze_strategy != FreezeStrategy.GRADUAL_UNFREEZE:
             return
         
-        # 转换为列表以便修改
+        # turn it into a list so it can be modified
         backbone_params = list(self.model.backbone.parameters())
         n_layers = len(backbone_params)
         unfreeze_after = self.config.gradual_unfreeze_epochs
         
-        # 计算应该解冻多少层
+        # how many layers should be unfrozen by now
         layers_to_unfreeze = min(
             (epoch // unfreeze_after) * (n_layers // 5),
             n_layers
@@ -780,17 +780,17 @@ class TransferTrainer:
         epochs: Optional[int] = None,
     ) -> Dict[str, List[float]]:
         """
-        训练模型
+        Train the model
         
         Args:
-            train_loader: 训练数据加载器
-            val_loader: 验证数据加载器
-            source_val_loader: 源域验证加载器 (用于DANN/CORAL)
-            target_loader: 目标域加载器 (用于DANN/CORAL)
-            epochs: 训练轮数
+            train_loader: training data loader
+            val_loader: validation data loader
+            source_val_loader: source domain validation loader (for DANN/CORAL)
+            target_loader: target domain loader (for DANN/CORAL)
+            epochs: number of epochs
             
         Returns:
-            训练历史
+            training history
         """
         epochs = epochs or self.config.max_epochs
         
@@ -802,10 +802,10 @@ class TransferTrainer:
         for epoch in range(epochs):
             self.current_epoch = epoch + 1
             
-            # 逐层解冻
+            # gradual unfreezing
             self._gradual_unfreeze_step(epoch)
             
-            # 训练
+            # train
             if self.config.mode == TransferMode.DANN:
                 metrics = self._train_epoch_dann(train_loader, optimizer)
             elif self.config.mode == TransferMode.CORAL and target_loader is not None:
@@ -815,7 +815,7 @@ class TransferTrainer:
             else:
                 metrics = self._train_epoch_standard(train_loader, optimizer)
             
-            # 更新历史
+            # update the history
             self.training_history['train_loss'].append(metrics.get('loss', 0))
             self.training_history['train_acc'].append(metrics.get('accuracy', 0))
             
@@ -824,7 +824,7 @@ class TransferTrainer:
             if 'coral_loss' in metrics:
                 self.training_history['coral_loss'].append(metrics['coral_loss'])
             
-            # 验证
+            # validate
             if val_loader is not None:
                 val_metrics = self._validate(val_loader)
                 self.training_history['val_loss'].append(val_metrics['loss'])
@@ -841,11 +841,11 @@ class TransferTrainer:
                     logger.info(f"Early stopping at epoch {epoch + 1}")
                     break
             
-            # 学习率调度
+            # step the scheduler
             scheduler.step()
             self.training_history['lr'].append(optimizer.param_groups[0]['lr'])
             
-            # 日志
+            # logging
             if epoch % self.config.log_interval == 0:
                 msg = f"Epoch {epoch+1}/{epochs} | "
                 msg += f"Loss: {metrics.get('loss', 0):.4f}, "
@@ -858,13 +858,13 @@ class TransferTrainer:
     
     def evaluate(self, loader: DataLoader) -> Dict[str, float]:
         """
-        评估模型
+        Evaluate the model
         
         Args:
-            loader: 测试数据加载器
+            loader: test data loader
             
         Returns:
-            评估指标
+            evaluation metrics
         """
         self.model.eval()
         
@@ -897,7 +897,7 @@ class TransferTrainer:
         }
     
     def save_model(self, path: str) -> None:
-        """保存模型"""
+        """Save the model"""
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
         
@@ -914,7 +914,7 @@ class TransferTrainer:
         logger.info(f"Model saved to {path}")
     
     def load_model(self, path: str) -> None:
-        """加载模型"""
+        """Load the model"""
         checkpoint = torch.load(path, map_location=self.device)
         self.model.load_state_dict(checkpoint['model_state_dict'])
         self.best_accuracy = checkpoint.get('best_accuracy', 0.0)
@@ -930,18 +930,18 @@ def create_transfer_model(
     config: TransferConfig,
 ) -> TransferModel:
     """
-    创建迁移学习模型
+    Create a transfer learning model
     
     Args:
-        n_channels: EEG通道数
-        n_times: 时间点数
-        n_classes: 类别数
-        config: 迁移学习配置
+        n_channels: number of EEG channels
+        n_times: number of time samples
+        n_classes: number of classes
+        config: transfer learning configuration
         
     Returns:
-        TransferModel实例
+        TransferModel instance
     """
-    # 创建EEGNet backbone
+    # build the EEGNet backbone
     backbone = EEGNet(
         n_channels=n_channels,
         n_times=n_times,
@@ -952,7 +952,7 @@ def create_transfer_model(
         dropout_rate=0.5,
     )
     
-    # 决定是否使用域分类器
+    # decide whether to attach the domain classifier
     use_domain_classifier = (
         config.mode == TransferMode.DANN or
         config.freeze_strategy == FreezeStrategy.DISCRIMINATIVE
@@ -975,20 +975,20 @@ def pretrain_on_subjects(
     n_epochs: int = 50,
 ) -> TransferModel:
     """
-    多受试者预训练
+    Pretrain on several subjects
     
-    使用多个源域受试者的数据预训练模型
+    Pretrain the model on data from several source domain subjects
     
     Args:
-        subject_data: 字典，key为受试者ID，value为(data, labels)
-        config: 迁移学习配置
-        val_subject: 验证用的受试者ID
-        n_epochs: 每个受试者的预训练轮数
+        subject_data: dict mapping subject id to (data, labels)
+        config: transfer learning configuration
+        val_subject: subject id used for validation
+        n_epochs: pretraining epochs per subject
         
     Returns:
-        预训练好的模型
+        the pretrained model
     """
-    # 合并所有受试者数据
+    # concatenate all subject data
     all_X = []
     all_y = []
     
@@ -1000,16 +1000,16 @@ def pretrain_on_subjects(
     X_train = np.concatenate(all_X, axis=0)
     y_train = np.concatenate(all_y, axis=0)
     
-    # 随机打乱
+    # shuffle
     indices = np.random.permutation(len(X_train))
     X_train = X_train[indices]
     y_train = y_train[indices]
     
-    # 创建数据加载器
+    # build the data loader
     n_channels = X_train.shape[1]
     n_times = X_train.shape[2]
     
-    # 创建模型
+    # build the model
     model = create_transfer_model(
         n_channels=n_channels,
         n_times=n_times,
@@ -1017,10 +1017,10 @@ def pretrain_on_subjects(
         config=config,
     )
     
-    # 创建训练器
+    # build the trainer
     trainer = TransferTrainer(model, config)
     
-    # 创建数据加载器
+    # build the data loader
     train_dataset = EEGDataset(X_train, y_train)
     train_loader = DataLoader(
         train_dataset,
@@ -1029,14 +1029,14 @@ def pretrain_on_subjects(
         num_workers=0,
     )
     
-    # 验证数据
+    # validation data
     val_loader = None
     if val_subject is not None and val_subject in subject_data:
         X_val, y_val = subject_data[val_subject]
         val_dataset = EEGDataset(X_val, y_val)
         val_loader = DataLoader(val_dataset, batch_size=config.batch_size)
     
-    # 预训练
+    # pretrain
     logger.info(f"Pretraining on {len(X_train)} samples for {n_epochs} epochs")
     trainer.train(train_loader, val_loader, epochs=n_epochs)
     
@@ -1051,34 +1051,34 @@ def finetune_on_target(
     n_epochs: Optional[int] = None,
 ) -> Tuple[TransferModel, Dict[str, Any]]:
     """
-    在目标受试者上微调预训练模型
+    Fine-tune a pretrained model on the target subject
     
     Args:
-        pretrained_model: 预训练模型
-        source_data: 源域数据 (X, y)
-        target_data: 目标域数据 (X, y)
-        config: 迁移学习配置
-        n_epochs: 微调轮数
+        pretrained_model: pretrained model
+        source_data: source domain data (X, y)
+        target_data: target domain data (X, y)
+        config: transfer learning configuration
+        n_epochs: number of fine-tuning epochs
         
     Returns:
-        (微调后模型, 训练历史)
+        (fine-tuned model, training history)
     """
     X_source, y_source = source_data
     X_target, y_target = target_data
     
-    # 配置微调模式
+    # configure the fine-tuning mode
     finetune_config = copy.deepcopy(config)
     finetune_config.mode = TransferMode.FINE_TUNE
     finetune_config.max_epochs = n_epochs or config.max_epochs
     
-    # 重新初始化训练器（使用预训练模型）
+    # rebuild the trainer around the pretrained model
     trainer = TransferTrainer(pretrained_model, finetune_config)
     
-    # 创建数据加载器
+    # build the data loader
     if config.mode == TransferMode.DANN:
-        # DANN: 混合源域和目标域数据
+        # DANN: mix source and target domain data
         source_dataset = EEGDataset(X_source, y_source)
-        target_dataset = EEGDataset(X_target, np.zeros(len(X_target)))  # 伪标签
+        target_dataset = EEGDataset(X_target, np.zeros(len(X_target)))  # dummy labels
         
         source_loader = DataLoader(
             source_dataset,
@@ -1091,7 +1091,7 @@ def finetune_on_target(
             shuffle=True,
         )
         
-        # 创建配对加载器
+        # build the paired loader
         class PairedLoader:
             def __init__(self, source, target):
                 self.source_iter = iter(source)
@@ -1133,7 +1133,7 @@ def finetune_on_target(
             epochs=n_epochs,
         )
     elif config.mode == TransferMode.CORAL:
-        # CORAL: 分离的源域和目标域加载器
+        # CORAL: separate source and target loaders
         source_dataset = EEGDataset(X_source, y_source)
         target_dataset = EEGDataset(X_target, np.zeros(len(X_target)))
         
@@ -1146,16 +1146,16 @@ def finetune_on_target(
             epochs=n_epochs,
         )
     else:
-        # 标准微调: 仅使用源域数据
-        # 混合源域和部分目标域数据
-        n_target_train = int(len(X_target) * 0.5)  # 50%目标域数据用于训练
+        # standard fine-tuning: source domain data only
+        # mix source data with part of the target data
+        n_target_train = int(len(X_target) * 0.5)  # 50% of the target data for training
         X_train = np.concatenate([X_source, X_target[:n_target_train]], axis=0)
         y_train = np.concatenate([y_source, y_target[:n_target_train]], axis=0)
         
         train_dataset = EEGDataset(X_train, y_train)
         train_loader = DataLoader(train_dataset, batch_size=config.batch_size, shuffle=True)
         
-        # 验证使用剩余目标域数据
+        # the remaining target data is used for validation
         if n_target_train < len(X_target):
             X_val = X_target[n_target_train:]
             y_val = y_target[n_target_train:]
@@ -1170,7 +1170,7 @@ def finetune_on_target(
             epochs=n_epochs,
         )
     
-    # 评估目标域性能
+    # evaluate on the target domain
     X_test = X_target[n_target_train:] if config.mode != TransferMode.DANN else X_target
     y_test = y_target[n_target_train:] if config.mode != TransferMode.DANN else y_target
     
@@ -1193,18 +1193,18 @@ def compute_domain_distance(
     method: str = 'coral',
 ) -> float:
     """
-    计算域间距离
+    Compute the distance between domains
     
     Args:
-        source_features: 源域特征
-        target_features: 目标域特征
+        source_features: source domain features
+        target_features: target domain features
         method: 'coral', 'mmd', 'euclidean'
         
     Returns:
-        域距离值
+        domain distance
     """
     if method == 'coral':
-        # CORAL距离: 协方差矩阵的Frobenius距离
+        # CORAL distance: Frobenius distance between covariance matrices
         def covariance(x):
             x = x - x.mean(axis=0)
             return np.cov(x, rowvar=False)
@@ -1216,7 +1216,7 @@ def compute_domain_distance(
         return distance / 4
     
     elif method == 'mmd':
-        # 最大均值差异 (简化为高斯核)
+        # maximum mean discrepancy (Gaussian kernel)
         def gaussian_kernel(x, y, sigma=1.0):
             diff = x[:, np.newaxis, :] - y[np.newaxis, :, :]
             diff = np.sum(diff ** 2, axis=2)
@@ -1229,7 +1229,7 @@ def compute_domain_distance(
         return k_ss + k_tt - 2 * k_st
     
     elif method == 'euclidean':
-        # 均值欧氏距离
+        # euclidean distance between means
         return np.linalg.norm(
             source_features.mean(axis=0) - target_features.mean(axis=0)
         )
@@ -1238,7 +1238,7 @@ def compute_domain_distance(
         raise ValueError(f"Unknown method: {method}")
 
 
-# 导出
+# exports
 __all__ = [
     'TransferConfig',
     'TransferMode',
