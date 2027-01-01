@@ -83,7 +83,7 @@ class ModelComparison:
     def load_subject_data(
         self,
         subject_id: int,
-        runs: List[int] = [4, 5, 6],
+        runs: List[int] = [4, 8, 12],
     ) -> Tuple[np.ndarray, np.ndarray]:
         """Load data for a single subject."""
         logger.info(f"Loading data for subject {subject_id}")
@@ -331,7 +331,7 @@ class ModelComparison:
     def run_comparison(
         self,
         subject_ids: List[int],
-        runs: List[int] = [4, 5, 6],
+        runs: List[int] = [4, 8, 12],
         quick: bool = False,
     ) -> Dict[str, Any]:
         """
@@ -509,8 +509,8 @@ def parse_args():
         '--runs',
         type=int,
         nargs='+',
-        default=[4, 5, 6],
-        help='PhysioNet run numbers',
+        default=[4, 8, 12],
+        help='PhysioNet run numbers (4,8,12 = left/right fist motor imagery)',
     )
     parser.add_argument(
         '--output_dir',

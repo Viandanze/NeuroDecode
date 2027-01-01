@@ -66,8 +66,8 @@ def parse_args():
         '--runs',
         type=int,
         nargs='+',
-        default=[4, 5, 6],
-        help='PhysioNet run numbers',
+        default=[4, 8, 12],
+        help='PhysioNet run numbers (4,8,12 = left/right fist motor imagery)',
     )
     
     # CSP arguments

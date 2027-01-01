@@ -250,10 +250,11 @@ class EEGNet(nn.Module):
         x = self.dropout1(x)
         
         # Block 3: Separable temporal convolution
+        # Canonical separable conv: depthwise + pointwise, then a single
+        # BatchNorm and one ELU.  (Applying bn3 twice, with an ELU in
+        # between, cost 17.8 points on the looser MVP protocol and
+        # nothing on this one; see the strict-protocol reading notes.)
         x = self.conv_separable_depth(x)
-        if self.use_batchnorm:
-            x = self.bn3(x)
-        x = F.elu(x)
         x = self.conv_separable_point(x)
         if self.use_batchnorm:
             x = self.bn3(x)

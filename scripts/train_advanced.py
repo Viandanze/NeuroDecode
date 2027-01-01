@@ -83,8 +83,8 @@ def parse_args():
         '--runs',
         type=int,
         nargs='+',
-        default=[4, 5, 6],
-        help='PhysioNet run numbers (4,5,6 = motor imagery)',
+        default=[4, 8, 12],
+        help='PhysioNet run numbers (4,8,12 = left/right fist motor imagery)',
     )
     
     # Model hyperparameters

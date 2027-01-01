@@ -86,8 +86,8 @@ Examples:
         help='Subject IDs to use for training'
     )
     data_group.add_argument(
-        '--runs', type=int, nargs='+', default=[4, 5, 6],
-        help='EEG runs to use (4-6 are motor imagery)'
+        '--runs', type=int, nargs='+', default=[4, 8, 12],
+        help='EEG runs to use (4,8,12 = left/right fist motor imagery)'
     )
     data_group.add_argument(
         '--test_size', type=float, default=0.2,

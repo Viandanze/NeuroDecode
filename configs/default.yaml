@@ -5,7 +5,7 @@
 data:
   dataset_path: "./data/"  # PhysioNet dataset download path
   subjects: [1, 2, 3, 4, 5, 6, 7, 8]   # Subject IDs to use
-  runs: [4, 5, 6]                      # Motor imagery runs (4,5,6 = imagination)
+  runs: [4, 8, 12]                     # Left/right fist motor imagery (4,8,12)
   tmin: -1.0                           # Start time relative to event (seconds)
   tmax: 4.0                            # End time relative to event (seconds)
   baseline_correction: true            # Apply baseline correction

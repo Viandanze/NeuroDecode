@@ -34,6 +34,7 @@ from ..training.transfer import (
     create_transfer_model, TransferMode, FreezeStrategy,
 )
 from ..training.trainer import EEGDataset, set_seed
+from torch.utils.data import DataLoader
 
 logger = logging.getLogger(__name__)
 

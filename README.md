@@ -8,7 +8,7 @@ Live collaborative-reasoning dashboard (EEG stream -> intent decoding -> LLM can
 
 A comprehensive toolkit for EEG-based Motor Imagery classification, implementing deep learning, classical ML, and ensemble approaches with real-time BrainFlow streaming support.
 
-**Status: feature-complete.** All planned modules are implemented and validated (239 tests green on GitHub Actions CI); no further phases are planned.
+**Status: feature-complete.** All planned modules are implemented and validated (253 tests green on GitHub Actions CI); no further phases are planned.
 
 ##  Project Overview
 
@@ -21,47 +21,116 @@ This project provides complete implementations of:
 - **Ensemble** - Voting & Stacking with tangent space features
 - **BrainFlow Real-Time Pipeline** - Streaming via BrainFlow; tested on the synthetic board, real board IDs pluggable
 
-### Verified Results (PhysioNet Motor Movement: 109-subject dataset, 64ch, 160Hz; results verified on an 8-subject subset)
+### Standard 2-class MI Benchmark (strict within-subject CV)
 
-| Model | Evaluation | Accuracy | Notes |
-|-------|-----------|----------|-------|
-| EEGNet v2 (baseline) | 5-fold CV | 45.83% | 4-class (25% random) |
-| EEGNet v2 (tuned) | 5-fold CV | 54.32% | Hyperparameter search |
-| Conformer | 5-fold CV | 38.43% | |
-| TCN | 5-fold CV | 40.35% | |
-| Ensemble Voting(soft) | train/test split | 79.29% | EEGNet+Conformer+TCN |
-| **Ensemble Stacking(tangent)** | **train/test split** | **82.14%** | **Cohen's Kappa 0.537** |
-| Riemannian MDM | single subject | 73.63% | |
+Left vs. right hand motor imagery on 10 subjects of the PhysioNet eegmmidb dataset (64 ch, 160 Hz).
+One protocol, applied identically to every model and every subject:
 
-### Standard 2-class MI Benchmark (MNE decoding recipe)
+- **Data**: runs 4/8/12 only (45 trials/subject, 22 vs 23); `T0` rest annotations are dropped.
+- **Preprocessing**: 8-30 Hz FIR bandpass -> common average reference -> 0.5-3.0 s epochs (401 samples)
+  -> per-epoch per-channel z-score.
+- **Evaluation**: stratified 5-fold CV repeated over seeds [42, 7, 2024]; standardization statistics come
+  from the training fold only; no inner validation split, no test-fold model selection.
+- **Training**: fixed budget of 30 epochs, AdamW, lr 2e-3, weight decay 1e-4, batch size 16; the last
+  epoch is scored, there is no early stopping. Epochs and lr were picked by watching convergence on the
+  **training** fold only: a probe that records training-fold accuracy at 15/30/45/60/75/90 epochs
+  (`scripts/epoch_budget_probe.py`, `outputs/epoch_budget_probe.json`) already reaches 97.8% at 15 and
+  100.0% from 30 on, so the 30-epoch budget is saturated and more epochs buy nothing.
+- **Augmentation**: sliding windows (win=320, stride=20 -> 5 windows per trial) built from the training
+  fold; at inference the predicted probabilities of all windows are averaged.
+- **EEGNet**: canonical EEGNet (Lawhern et al., 2018), F1=8, D=2, kernel 64, dropout 0.5, BatchNorm after
+  every conv block (2826 parameters). The BatchNorm switch is worth +1.8 points on the same 8 subjects
+  (53.2% -> 55.0%); without it the tiny net cannot absorb per-subject amplitude scale. The separable block
+  is depthwise -> pointwise -> one BatchNorm -> one ELU; an earlier version applied `bn3` twice (with an
+  ELU in between), which cost 17.8 points on the looser MVP protocol and nothing here (54.9% -> 54.7%,
+  see Reading notes).
+- **Metric**: accuracy and Cohen's kappa, mean +/- std over the 3 seeds, per subject.
 
-Left vs. right hand motor imagery, within-subject stratified 5-fold CV on subjects S001-S010
-(PhysioNet eegmmidb, 64 ch, 160 Hz). Preprocessing follows the standard MNE recipe:
-runs 4/8/12 (45 trials/subject) -> 8-30 Hz firwin bandpass -> common average reference
--> 0.5-3.0 s epochs (401 samples) -> per-epoch per-channel z-score.
+| Model | Grand Mean Acc | Std | Kappa |
+|-------|---------------|-----|-------|
+| Riemannian (tangent space + SVM) | 58.4% | 16.9% | 0.168 |
+| Ensemble (soft vote) | 58.4% | 17.7% | 0.165 |
+| CSP + SVM | 56.6% | 13.0% | 0.123 |
+| ShallowConvNet | 56.4% | 13.4% | 0.122 |
+| EEGNet (BatchNorm) | 54.7% | 12.8% | 0.091 |
+| TCN | 51.0% | 3.9% | 0.020 |
+| EEGConformer | 48.8% | 5.5% | -0.023 |
 
-| Model | Grand Mean Acc | Std | Best Subject |
-|-------|---------------|-----|--------------|
-| ShallowConvNet | 69.3% | 8.5% | 91.1% (S002) |
-| EEGConformer | 69.1% | 5.8% | 80.0% (S003) |
-| EEGNet | 60.4% | 6.9% | 73.3% (S001) |
-| Riemannian (tangent space) | 60.2% | 16.0% | 84.4% (S002, S007) |
-| CSP + LDA | 58.2% | 12.6% | 82.2% (S002) |
+Per-subject mean accuracy over the 3 seeds:
 
-Cross-subject std reflects the well-known inter-subject variability of MI; the 69.3%
-ShallowConvNet grand mean is in line with published results on this dataset
-(Schirrmeister et al. 2017). Deep models train per-fold with AdamW + cosine schedule
-and early stopping; no cross-subject transfer is used. EEGConformer uses batch_size=8
-on an 8 GB consumer GPU (RTX 4070).
+| Subject | Riemannian | Ensemble | CSP+SVM | ShallowConvNet | EEGNet | TCN | EEGConformer |
+|---|---|---|---|---|---|---|---|
+| S001 | 65.2% | 69.6% | 67.4% | 70.4% | 59.3% | 56.3% | 52.6% |
+| S002 | 87.4% | 94.1% | 83.0% | 83.7% | 82.2% | 43.7% | 48.1% |
+| S003 | 57.0% | 50.4% | 51.1% | 56.3% | 43.7% | 47.4% | 44.4% |
+| S004 | 57.0% | 48.1% | 51.9% | 43.7% | 48.9% | 51.9% | 50.4% |
+| S005 | 44.4% | 45.9% | 46.7% | 46.7% | 40.0% | 46.7% | 39.3% |
+| S006 | 40.0% | 43.7% | 45.2% | 56.3% | 47.4% | 54.1% | 57.0% |
+| S007 | 85.9% | 83.7% | 72.6% | 71.1% | 68.1% | 51.9% | 51.9% |
+| S008 | 41.5% | 56.3% | 57.0% | 46.7% | 43.0% | 51.9% | 45.2% |
+| S009 | 40.0% | 34.8% | 38.5% | 41.5% | 49.6% | 49.6% | 43.0% |
+| S010 | 65.9% | 57.8% | 52.6% | 48.1% | 64.4% | 56.3% | 56.3% |
 
-Reproduce:
+Reading notes:
+
+- With 45 trials per subject, a single-subject accuracy carries a standard error of about +/-9 points.
+  A label-permutation check (CSP+LDA, 20 permutations) found no subject significantly above its own null
+  distribution, so the grand mean across subjects is the only number worth quoting, and it rests on 10
+  subjects. S009 is below chance for both classic baselines (38.5% / 40.0%) and drags the grand mean
+  down by ~3 points; it is kept in the table rather than dropped.
+- EEGNet was re-run on 2027-01-01 after fixing the separable block (old code normalised twice, see
+  above). The fix is neutral here: 54.9% -> 54.7%, with the per-subject spread widening from 6.4% to
+  12.8% (the buggy net sat near collapse, so every subject looked alike). A control-variable study on
+  the looser MVP protocol (0-4 s epochs, 17 windows per trial) put the same bug at -17.8 points
+  (NeuroDecode_MVP README, section 5.2): it bites when a trial supplies enough windows to train on, and
+  under this strict protocol the ceiling is set by the 0.5-3.0 s window (5 windows per trial) and the
+  per-trial z-score, not by the network.
+- ShallowConvNet (56.4%) lands level with CSP+SVM; EEGConformer (48.8%, kappa -0.02) sits at chance on
+  almost every subject - with 45 x 5 = 225 training windows per fold there is nothing for a transformer
+  to fit.
+- TCN (51.0%, kappa 0.02) is the flattest row in the table: the per-subject spread is only 3.9%,
+  i.e. it sits just above chance on every subject rather than being good on some. The dilated
+  causal stack runs over the flattened channel x time axis (64 x 320 = 20480 steps, 62k
+  parameters), which is far more capacity than 225 training windows per fold can feed; it also
+  costs several times the GPU time of EEGNet or ShallowConvNet.
+- Ensemble (58.4%, kappa 0.165) is soft voting over CSP, Riemannian MDM, EEGNet and
+  ShallowConvNet (per-trial probabilities averaged; every member trained exactly as in its own
+  row). It ties Riemannian MDM at the grand-mean level and is the best row on S002 (94.1% vs
+  87.4% for the best single model), but it is also the worst row on S009 (34.8%) - when all
+  four members are wrong on a fold, voting cannot repair it. Member choice is post-hoc:
+  EEGConformer (48.8%) and TCN (51.0%) are left out because both are at chance on their own.
+- CSP and Riemannian reproduce bit-for-bit across runs (deterministic fits); the deep models carry the
+  seed spread.
+- An earlier version of this table (ShallowConvNet 69.3%, EEGConformer 69.1%, EEGNet 60.4%, Riemannian
+  60.2%, CSP+LDA 58.2%) is **withdrawn**: that script kept the epoch with the best *test-fold* accuracy,
+  which inflated every number.
+
+Reproduce (resumable):
 
 ```
-python scripts/benchmark_lr.py --paradigm lr412 --subjects 1 2 3 4 5 6 7 8 9 10 --models csp riemann eegnet shallow
+# 1) classical baselines + EEGNet (CPU, ~1 h)
+python scripts/benchmark_lr.py --paradigm lr412 --subjects 1 2 3 4 5 6 7 8 9 10 --models csp riemann eegnet --outdir outputs --out_name mi_lr412_strict_v4_classic
+
+# 2) deep extras (GPU, ~2.5 h)
+python scripts/benchmark_lr.py --paradigm lr412 --subjects 1 2 3 4 5 6 7 8 9 10 --models shallow conformer --outdir outputs --out_name mi_lr412_strict_v4_deep
+
+# 3) TCN (GPU, ~1.5 h) and the soft-vote ensemble (GPU, ~50 min)
+python scripts/benchmark_lr.py --paradigm lr412 --subjects 1 2 3 4 5 6 7 8 9 10 --models tcn --outdir outputs --out_name mi_lr412_strict_v4_tcn
+python scripts/benchmark_lr.py --paradigm lr412 --subjects 1 2 3 4 5 6 7 8 9 10 --models ensemble --outdir outputs --out_name mi_lr412_strict_v4_ens
+
+# 4) merge the runs into the published table
+python scripts/merge_benchmark.py --out outputs/mi_lr412_strict_v4 outputs/mi_lr412_strict_v4_classic/benchmark.json outputs/mi_lr412_strict_v4_deep/benchmark.json outputs/mi_lr412_strict_v4_tcn/benchmark.json outputs/mi_lr412_strict_v4_ens/benchmark.json
+
+# 5) charts
+python visualizations/generate_charts_en.py
 ```
 
-Results are written to `outputs/benchmark_lr_<ts>/` (JSON + Markdown).
-Data: `python scripts/download_eegbci.py` (S3 mirror, atomic `.part` rename).
+Results are written to `outputs/mi_lr412_strict_v4/` (benchmark.json + benchmark.md). `benchmark_lr.py`
+keeps only the models named on its command line, hence the merge step; the published directory is
+merged from `mi_lr412_strict_v3` (csp, riemann), `mi_lr412_strict_v3_eegnet_fixed` (eegnet after the
+separable-block fix), `mi_lr412_strict_v3_gpu` (shallow, conformer), `mi_lr412_strict_v4_tcn` (tcn) and
+`mi_lr412_strict_v4_ens` (ensemble).
+
 
 ##  System Architecture
 
@@ -115,6 +184,7 @@ NeuroDecode/
 │   │   └── pipeline.py           # StreamingBuffer + RealTimePipeline
 │   ├── evaluation/               # Metrics & evaluation protocols
 │   │   ├── metrics.py            # Comprehensive evaluation metrics
+│   │   ├── protocol.py           # Strict within-subject CV protocol (sliding-window aug, fixed budget)
 │   │   └── cross_subject.py      # Cross-subject evaluation module
 │   ├── intent/                   # Intent encoding
 │   │   ├── intent_encoder.py     # MI to cognitive mode mapping
@@ -129,9 +199,11 @@ NeuroDecode/
 │   │   └── templates/            # Dashboard HTML
 │   └── utils/                    # Utilities
 │       └── config.py             # Configuration management
-├── tests/                        # 239 tests across 10 test modules
+├── tests/                        # 253 tests across 13 test modules
 ├── scripts/                      # Executable scripts
 │   ├── benchmark_lr.py           # Standard 2-class MI benchmark (runs 4/8/12 recipe)
+│   ├── epoch_budget_probe.py    # Train-fold-only convergence probe (epoch budget evidence)
+│   ├── merge_benchmark.py        # Merge benchmark.json files from several runs
 │   ├── download_eegbci.py        # PhysioNet S3 mirror downloader (atomic .part rename)
 │   ├── train_eegnet.py           # EEGNet training (with anti-collapse measures)
 │   ├── train_csp.py              # CSP training
@@ -480,7 +552,7 @@ All secrets live in `.env` (git-ignored); `.env.example` documents every key.
 pytest tests/ -v
 ```
 
-The suite covers intent encoder, context manager, LLM client, config, EEG stream manager, and decoder modules (239 tests passing).
+The suite covers intent encoder, context manager, LLM client, config, EEG stream manager, and decoder modules (253 tests passing).
 
 ### Modules
 
@@ -567,15 +639,9 @@ epochs = pipeline.process_raw(raw)
 
 ## Experiment Results
 
-| Model | Evaluation | Accuracy | Notes |
-|-------|-----------|----------|-------|
-| EEGNet v2 (baseline) | 5-fold CV | 45.83% | 4-class (25% random) |
-| EEGNet v2 (tuned) | 5-fold CV | 54.32% | Hyperparameter search |
-| Conformer | 5-fold CV | 38.43% | |
-| TCN | 5-fold CV | 40.35% | |
-| Ensemble Voting(soft) | train/test split | 79.29% | EEGNet+Conformer+TCN |
-| **Ensemble Stacking(tangent)** | **train/test split** | **82.14%** | **Cohen's Kappa 0.537** |
-| Riemannian MDM | single subject | 73.63% | |
+See [Standard 2-class MI Benchmark](#standard-2-class-mi-benchmark-strict-within-subject-cv) above for the
+current, re-run numbers. The 4-class / ensemble table that used to live here is withdrawn for the same
+reason (it predates the label fix and used a test-set-selected checkpoint).
 
 ## Configuration
 
@@ -586,7 +652,7 @@ epochs = pipeline.process_raw(raw)
 data:
   dataset_path: "./NeuroDecode/data/"
   subjects: [1, 2, 3, 4, 5, 6, 7, 8]
-  runs: [4, 5, 6]
+  runs: [4, 8, 12]
 
 preprocessing:
   bandpass_low: 4

@@ -74,8 +74,7 @@ STANDARD_10_20_2D = {
     # Occipital
     'O1': (-0.3, -0.9), 'Oz': (0.0, -0.9), 'O2': (0.3, -0.9),
     # Additional common channels
-    'FpZ': (0.0, 0.9), 'Fpz': (0.0, 0.9), 'AFz': (0.0, 0.75), 'Fz': (0.0, 0.5),
-    'Cz': (0.0, 0.0), 'Pz': (0.0, -0.5), 'Oz': (0.0, -0.9),
+    'FpZ': (0.0, 0.9), 'Fpz': (0.0, 0.9), 'AFz': (0.0, 0.75),
 }
 
 # Motor imagery class labels

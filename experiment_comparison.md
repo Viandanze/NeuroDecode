@@ -1,4 +1,11 @@
 # NeuroDecode — Complete Experiment Results Comparison
+> **WITHDRAWN - do not cite any number in this file.**
+> Every number below was produced before the label fix (the old pipeline trained on runs 4/5/6 and
+> mapped the `T0` rest annotation onto `left_hand`, so both the task and the labels were wrong), and
+> the deep-model numbers were additionally selected on the test fold. Kept only as a record of what
+> the pre-fix pipeline reported. The verified table lives in the README
+> ("Standard 2-class MI Benchmark").
+
 
 ## 1. Model Performance Overview
 

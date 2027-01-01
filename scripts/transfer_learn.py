@@ -28,6 +28,7 @@ from typing import Dict, List, Tuple, Optional, Any
 
 import numpy as np
 import torch
+from torch.utils.data import DataLoader
 
 # 添加项目根目录到路径
 project_root = Path(__file__).parent.parent
@@ -246,7 +247,7 @@ def load_data(
         raw_dict = load_physionet_data(
             data_path=data_path,
             subjects=all_subjects,
-            runs=[4, 5, 6],  # Motor imagery runs
+            runs=[4, 8, 12],  # Left/right fist motor imagery runs
         )
         
         # 提取epochs
@@ -504,20 +505,22 @@ def run_dann(
         def __init__(self, source, target):
             self.source = source
             self.target = target
+            self.source_iter = iter(source)
             self.target_iter = iter(target)
         
         def __iter__(self):
+            self.source_iter = iter(self.source)
             self.target_iter = iter(self.target)
             return self
         
         def __next__(self):
-            source_batch = next(self.source)
+            source_batch = next(self.source_iter)
             try:
                 target_batch = next(self.target_iter)
             except StopIteration:
                 self.target_iter = iter(self.target)
                 target_batch = next(self.target_iter)
-            return source_batch, target_batch[0], source_batch[1]
+            return source_batch[0], target_batch[0], source_batch[1]
         
         def __len__(self):
             return max(len(self.source), len(self.target))

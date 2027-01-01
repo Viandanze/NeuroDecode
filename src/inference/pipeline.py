@@ -24,7 +24,6 @@ from typing import (
     Dict, List, Optional, Tuple, Union, Any, Callable
 )
 from collections import deque
-from dataclasses import dataclass
 
 import numpy as np
 import torch

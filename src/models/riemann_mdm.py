@@ -12,7 +12,7 @@ from sklearn.preprocessing import LabelEncoder
 
 logger = logging.getLogger(__name__)
 
-# Try to import pyRiemann, with fallback for when not available
+# pyRiemann is a hard dependency: the classifiers below raise ImportError without it
 try:
     import pyriemann
     from pyriemann.classification import MDM, TSClassifier as TSclassifier
@@ -25,7 +25,11 @@ except ImportError:
     TSclassifier = None
     Covariances = None
     TangentSpace = None
-    logger.warning("pyRiemann not available. Riemannian classifiers will use fallback.")
+    logger.warning(
+        "pyRiemann not available. Riemannian classifiers (RiemannMDMClassifier, "
+        "TangentSpace) will raise ImportError when instantiated. "
+        "Install with: pip install 'pyriemann>=0.11'"
+    )
 
 
 class RiemannMDMClassifier(BaseEstimator, ClassifierMixin):

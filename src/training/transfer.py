@@ -94,40 +94,47 @@ class TransferConfig:
             self.freeze_strategy = FreezeStrategy(self.freeze_strategy)
 
 
+class _GradientReversalFn(torch.autograd.Function):
+    """autograd 版梯度反转: forward 恒等, backward 乘 -lambda。
+
+    必须走 torch.autograd.Function.apply, 否则反向不会生效
+    (nn.Module 上的普通 backward 方法不参与 autograd)。
+    """
+
+    @staticmethod
+    def forward(ctx, x: torch.Tensor, lambda_: float) -> torch.Tensor:
+        ctx.lambda_ = lambda_
+        return x.view_as(x)
+
+    @staticmethod
+    def backward(ctx, grad_output: torch.Tensor):
+        return -ctx.lambda_ * grad_output, None
+
+
 class GradientReversalLayer(nn.Module):
     """
     梯度反转层 (Gradient Reversal Layer)
-    
-    在前向传播时保持不变，在反向传播时反转梯度
-    用于DANN (Domain Adversarial Neural Network)
-    
+
+    前向恒等, 反向把梯度乘 -lambda, 用于 DANN (Domain Adversarial Neural Network)
+
     公式:
         Forward: y = x
-        Backward: ∂L/∂x = -λ * ∂L/∂y
-    
+        Backward: dL/dx = -lambda * dL/dy
+
     Args:
         lambda_: 反转强度因子
     """
-    
+
     def __init__(self, lambda_: float = 1.0):
         super().__init__()
         self.lambda_ = lambda_
-    
+
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        """前向传播，保持不变"""
-        return x
-    
-    def backward(self, grad_output: torch.Tensor) -> torch.Tensor:
-        """
-        反向传播，反转梯度
-        
-        Args:
-            grad_output: 来自上层的梯度
-            
-        Returns:
-            反转后的梯度
-        """
-        return -self.lambda_ * grad_output
+        """前向恒等; 反向由 autograd.Function 乘 -lambda"""
+        return _GradientReversalFn.apply(x, self.lambda_)
+
+    def extra_repr(self) -> str:
+        return f"lambda_={self.lambda_}"
 
 
 class DomainClassifier(nn.Module):
@@ -160,8 +167,6 @@ class DomainClassifier(nn.Module):
         
         # 域分类网络
         self.classifier = nn.Sequential(
-            nn.AdaptiveAvgPool2d(1),  # 全局平均池化
-            nn.Flatten(),
             nn.Linear(in_features, hidden_dim),
             nn.ReLU(),
             nn.Dropout(0.5),
@@ -262,6 +267,10 @@ class TransferModel(nn.Module):
         Returns:
             特征向量
         """
+        # 3D 输入 (B, ch, time) 补通道维，与 extract_features 保持一致
+        if x.dim() == 3:
+            x = x.unsqueeze(1)
+        
         # 前向传播直到池化层
         x = self.backbone.conv_temporal(x)
         if hasattr(self.backbone, 'bn1'):

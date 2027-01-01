@@ -280,8 +280,12 @@ class PreprocessingPipeline:
         
         # Get events from annotations if not provided
         if events is None:
+            # Only motor-imagery annotations (T1-T4) become classes. Without an
+            # explicit event_id, T0 (rest in the eegmmidb baseline runs) is kept
+            # as its own class and leaks into training.
             events, event_id = mne.events_from_annotations(
                 raw,
+                event_id={'T1': 1, 'T2': 2, 'T3': 3, 'T4': 4},
                 verbose=self.verbose,
             )
         

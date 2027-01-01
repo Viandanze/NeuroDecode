@@ -1,11 +1,13 @@
 # --- Core signal processing / decoding ---
-# Compatible-release pins (~=) match the environment the lr412 benchmark
-# was verified with (see README, "Standard 2-class MI Benchmark").
-mne~=1.12          # benchmark env: 1.12.1
-pyriemann~=0.11    # benchmark env: 0.11
-numpy~=2.0         # benchmark env: 2.0.1
-scipy~=1.15        # benchmark env: 1.15.2
-scikit-learn~=1.7  # benchmark env: 1.7.2
+# Version floors, not exact pins: the lr412 benchmark was verified on
+# numpy 2.0.1 / scipy 1.15.2 / scikit-learn 1.7.2, and the current dev
+# environment runs newer releases (see the "# env:" comments below).
+# Use >= so `pip install -r` does not silently downgrade an existing env.
+mne~=1.12          # env: 1.12.1
+pyriemann>=0.11    # env: 0.12.0
+numpy>=2.0         # benchmark 2.0.1 / env 2.4.3
+scipy>=1.15        # benchmark 1.15.2 / env 1.17.1
+scikit-learn>=1.7  # benchmark 1.7.2 / env 1.8.0
 matplotlib>=3.6    # visualizer uses the 'seaborn-v0_8' style (needs >= 3.6)
 pyyaml>=6.0
 tqdm>=4.0
@@ -14,7 +16,7 @@ joblib>=1.4        # directly imported by src/training/ensemble.py
 torch>=2.0.0       # benchmark verified on 2.5.1 + CUDA 12.1; CI installs its own CPU wheel
 
 # --- Collaborative reasoning demo (web feedback + synthetic board) ---
-flask>=3.0
+flask>=2.3         # env: 2.3.3
 brainflow>=5.2     # hardware acquisition; lazy-imported with ImportError fallback
 requests>=2.28
 

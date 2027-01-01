@@ -46,7 +46,7 @@ def load_physionet_data(
     if subjects is None:
         subjects = list(range(1, 109))
     if runs is None:
-        runs = [4, 5, 6]
+        runs = [4, 8, 12]
     if not all(1 <= s <= 109 for s in subjects):
         raise ValueError(f"Subject IDs must be between 1 and 109, got: {subjects}")
     if not all(1 <= r <= 14 for r in runs):
@@ -128,19 +128,27 @@ def get_subject_data(
         event_id = BINARY_EVENT_ID
     # events_from_annotations always returns (events, event_id_map)
     events, event_id_map = mne.events_from_annotations(raw, verbose=False)
-    # Map annotation names to our standard IDs
-    new_events = events.copy()
+    # Map annotation names to our standard IDs. Annotations that have no motor
+    # imagery code (T0 = rest in the eegmmidb baseline runs) are dropped instead
+    # of keeping their raw annotation id, which used to collide with class
+    # id 1 ("left_hand") and label rest as left hand.
+    annot_to_class = {
+        'T1': 1, 'left_hand': 1,
+        'T2': 2, 'right_hand': 2,
+        'T3': 3, 'feet': 3,
+        'T4': 4, 'rest': 4,
+        'T0': 4,
+    }
+    target = np.full(len(events), -1, dtype=int)
     for annot_name, raw_id in event_id_map.items():
-        if annot_name in ('T1', 'left_hand'):
-            new_events[events[:, 2] == raw_id, 2] = 1
-        elif annot_name in ('T2', 'right_hand'):
-            new_events[events[:, 2] == raw_id, 2] = 2
-        elif annot_name in ('T3', 'feet'):
-            new_events[events[:, 2] == raw_id, 2] = 3
+        code = annot_to_class.get(annot_name)
+        if code is not None:
+            target[events[:, 2] == raw_id] = code
     # Filter to only the events we want
     valid_ids = set(event_id.values())
-    mask = np.isin(new_events[:, 2], list(valid_ids))
-    new_events = new_events[mask]
+    mask = np.isin(target, list(valid_ids))
+    new_events = events[mask].copy()
+    new_events[:, 2] = target[mask]
     if len(new_events) == 0:
         raise ValueError(f"No matching events found. Available: {event_id_map}, Looking for: {event_id}")
     if picks is not None:

@@ -941,8 +941,10 @@ class TCN(nn.Module):
         attn = self.spatial_attention(x_temp)  # (B, C, 1)
         
         # Apply attention to input (original channel dimension needed)
-        # For simplicity, use average pooled channel-wise representation
-        channel_features = attn.squeeze(-1)  # (B, C)
+        # attn has shape (B, C, L) with L = channels * time_points after the
+        # TCN flattening, so the time axis is averaged out to get one weight
+        # per channel.
+        channel_features = attn.mean(dim=-1)  # (B, C)
         
         # Combine temporal and spatial features
         combined = torch.cat([temporal_features, channel_features], dim=1)

@@ -86,7 +86,7 @@ class TuningExperiment:
     def load_subject_data(
         self,
         subject_id: int,
-        runs: List[int] = [4, 5, 6],
+        runs: List[int] = [4, 8, 12],
     ) -> Tuple[np.ndarray, np.ndarray]:
         """
         Load and preprocess data for a single subject.
